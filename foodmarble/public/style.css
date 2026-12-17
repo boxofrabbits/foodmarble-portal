@@ -193,6 +193,61 @@ input[type="range"] {
 }
 .chip-x:hover { background: rgba(0, 0, 0, 0.08); }
 
+.meal-row {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.8rem;
+  margin-bottom: 0.7rem;
+}
+.meal-row-main { position: relative; margin-bottom: 0.6rem; }
+.meal-row-main input[type="text"] { margin-bottom: 0.4rem; }
+.meal-row-main .selected-chip { margin-bottom: 0.4rem; width: 100%; box-sizing: border-box; }
+.meal-row-amount { display: flex; gap: 0.5rem; align-items: center; }
+.meal-row-amount input[type="number"] {
+  width: 5rem;
+  padding: 0.6rem 0.7rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  font-size: 0.95rem;
+}
+.meal-row-amount select {
+  flex: 1;
+  padding: 0.6rem 0.7rem;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text);
+  font-size: 0.95rem;
+}
+.meal-row-remove {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 1.1rem;
+  cursor: pointer;
+  padding: 0.3rem;
+  border-radius: 50%;
+}
+.meal-row-remove:hover:not(:disabled) { background: #fbe9ea; color: var(--danger); }
+.meal-row-remove:disabled { opacity: 0.25; cursor: not-allowed; }
+
+.fodmap-preview {
+  background: var(--accent-soft);
+  border-radius: 12px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  font-size: 0.85rem;
+}
+.fodmap-preview.hidden { display: none; }
+.fodmap-preview-title { font-weight: 700; margin-bottom: 0.4rem; color: var(--accent-dark); }
+.fodmap-preview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 0.3rem 0.6rem; }
+.fodmap-preview-item { display: flex; justify-content: space-between; }
+.fodmap-preview-item .label { color: var(--text-muted); }
+.fodmap-preview-note { color: var(--text-muted); margin-top: 0.4rem; font-size: 0.78rem; }
+
 .stepper-row { display: flex; align-items: center; justify-content: space-between; }
 .stepper-row label { margin: 0; }
 .stepper {

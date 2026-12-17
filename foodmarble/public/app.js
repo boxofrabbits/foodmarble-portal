@@ -1,11 +1,221 @@
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
-let selectedFood = null; // { id, name }
-let foodAmount = 1;
 let selectedSymptom = null; // { id, name }
 let symptoms = [];
-let customFoodMode = false;
+
+// ---------- meal builder (multi-ingredient food logging) ----------
+const UNIT_OPTIONS = [
+  { id: 2, label: 'g' },
+  { id: 7, label: 'oz' },
+  { id: 3, label: 'ml' },
+  { id: 8, label: 'fl oz' },
+  { id: 9, label: 'serving(s)' },
+];
+const FODMAP_KEYS = ['fructose', 'lactose', 'sorbitol', 'mannitol', 'inulin', 'fos', 'gos'];
+const FODMAP_LABELS = { fructose: 'Fructose', lactose: 'Lactose', sorbitol: 'Sorbitol', mannitol: 'Mannitol', inulin: 'Inulin', fos: 'FOS', gos: 'GOS' };
+const GRAMS_PER_OZ = 28.3495231;
+
+let nextRowId = 1;
+function newMealRow() {
+  return { id: nextRowId++, mode: 'search', selectedFood: null, customName: '', amount: 1, unitsId: 2 };
+}
+let mealRows = [newMealRow()];
+let mealNameTouched = false;
+const mealSearchTimers = new Map();
+
+function toGramsClient(food, amount, unitsId) {
+  if (unitsId === 2) return amount;
+  if (unitsId === 7) return amount * GRAMS_PER_OZ;
+  if (unitsId === 9 && food.bif07 && food.bif09) return (amount * food.bif07) / food.bif09;
+  return null;
+}
+
+function suggestedMealName() {
+  return mealRows
+    .map((r) => (r.mode === 'custom' ? r.customName.trim() : r.selectedFood ? r.selectedFood.name : ''))
+    .filter(Boolean)
+    .join(', ');
+}
+function updateMealNameSuggestion() {
+  if (mealNameTouched) return;
+  $('#meal-name').value = suggestedMealName();
+}
+
+function updateMealSubmitState() {
+  const name = $('#meal-name').value.trim();
+  const rowsValid = mealRows.length > 0 && mealRows.every((r) => {
+    if (!Number.isFinite(r.amount) || r.amount <= 0) return false;
+    return r.mode === 'custom' ? Boolean(r.customName.trim()) : Boolean(r.selectedFood);
+  });
+  $('#food-submit').disabled = !(name && rowsValid);
+}
+
+function renderFodmapPreview() {
+  const box = $('#meal-fodmap-preview');
+  const totals = Object.fromEntries(FODMAP_KEYS.map((k) => [k, 0]));
+  let counted = 0, skipped = 0;
+  for (const row of mealRows) {
+    if (row.mode === 'custom') { if (row.customName.trim()) skipped++; continue; }
+    if (!row.selectedFood) continue;
+    if (!Number.isFinite(row.amount) || row.amount <= 0) continue;
+    const grams = toGramsClient(row.selectedFood, row.amount, row.unitsId);
+    if (grams == null) { skipped++; continue; }
+    counted++;
+    for (const k of FODMAP_KEYS) totals[k] += ((row.selectedFood[k] || 0) * grams) / 100;
+  }
+  if (!counted) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  box.classList.remove('hidden');
+  box.innerHTML = `
+    <div class="fodmap-preview-title">Estimated FODMAP load</div>
+    <div class="fodmap-preview-grid">
+      ${FODMAP_KEYS.map((k) => `<div class="fodmap-preview-item"><span class="label">${FODMAP_LABELS[k]}</span><span>${totals[k].toFixed(2)}g</span></div>`).join('')}
+    </div>
+    ${skipped ? `<div class="fodmap-preview-note">${skipped} ingredient(s) not included (custom, or logged in ml/fl oz — can't convert to grams).</div>` : ''}
+  `;
+}
+
+function renderMealRow(row) {
+  const unitOptions = UNIT_OPTIONS.map((u) => `<option value="${u.id}" ${row.unitsId === u.id ? 'selected' : ''}>${u.label}</option>`).join('');
+  let mainHtml;
+  if (row.mode === 'custom') {
+    mainHtml = `<input type="text" class="meal-custom-name" placeholder="e.g. Mum's gravy" value="${escapeAttr(row.customName)}" data-row-id="${row.id}" autocomplete="off">`;
+  } else if (row.selectedFood) {
+    mainHtml = `<div class="selected-chip"><span>${escapeHtml(row.selectedFood.name)}</span><button class="chip-x meal-clear-food" data-row-id="${row.id}" aria-label="Clear">×</button></div>`;
+  } else {
+    mainHtml = `<input type="text" class="meal-food-search" placeholder="Search foods…" autocomplete="off" data-row-id="${row.id}">
+      <div class="results hidden meal-food-results" data-row-id="${row.id}"></div>`;
+  }
+  return `
+    <div class="meal-row" data-row-id="${row.id}">
+      <div class="meal-row-main">
+        ${mainHtml}
+        <button class="link-btn meal-mode-toggle" data-row-id="${row.id}" type="button">${row.mode === 'custom' ? 'Search the food database instead' : "Can't find it? Enter manually"}</button>
+      </div>
+      <div class="meal-row-amount">
+        <input type="number" class="meal-amount" min="0" step="0.1" value="${row.amount}" data-row-id="${row.id}">
+        <select class="meal-units" data-row-id="${row.id}">${unitOptions}</select>
+        <button class="meal-row-remove" data-row-id="${row.id}" aria-label="Remove ingredient" ${mealRows.length <= 1 ? 'disabled' : ''}>🗑</button>
+      </div>
+    </div>
+  `;
+}
+
+function renderMealRows() {
+  $('#meal-ingredients').innerHTML = mealRows.map(renderMealRow).join('');
+  updateMealSubmitState();
+  renderFodmapPreview();
+}
+
+async function runMealFoodSearch(rowId, q) {
+  const box = document.querySelector(`.meal-food-results[data-row-id="${rowId}"]`);
+  if (!box) return;
+  if (!q.trim()) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  const items = await api(`api/foods?q=${encodeURIComponent(q)}`);
+  if (!items.length) {
+    box.innerHTML = '<div class="no-results">No foods match that search</div>';
+  } else {
+    box.innerHTML = items.map((f) => {
+      const data = { fructose: f.fructose, lactose: f.lactose, sorbitol: f.sorbitol, mannitol: f.mannitol, inulin: f.inulin, fos: f.fos, gos: f.gos, bif07: f.bif07, bif09: f.bif09 };
+      return `<div class="result-item" data-id="${f.id}" data-name="${escapeAttr(f.name)}" data-fodmap="${escapeAttr(JSON.stringify(data))}">${escapeHtml(f.name)}</div>`;
+    }).join('');
+  }
+  box.classList.remove('hidden');
+}
+
+$('#meal-ingredients').addEventListener('input', (e) => {
+  const rowId = Number(e.target.dataset.rowId);
+  if (!rowId) return;
+  if (e.target.classList.contains('meal-food-search')) {
+    clearTimeout(mealSearchTimers.get(rowId));
+    const q = e.target.value;
+    mealSearchTimers.set(rowId, setTimeout(() => runMealFoodSearch(rowId, q), 150));
+  } else if (e.target.classList.contains('meal-custom-name')) {
+    const row = mealRows.find((r) => r.id === rowId);
+    if (row) row.customName = e.target.value;
+    updateMealSubmitState();
+    updateMealNameSuggestion();
+  } else if (e.target.classList.contains('meal-amount')) {
+    const row = mealRows.find((r) => r.id === rowId);
+    if (row) row.amount = Number(e.target.value);
+    updateMealSubmitState();
+    renderFodmapPreview();
+  }
+});
+
+$('#meal-ingredients').addEventListener('change', (e) => {
+  const rowId = Number(e.target.dataset.rowId);
+  if (!rowId || !e.target.classList.contains('meal-units')) return;
+  const row = mealRows.find((r) => r.id === rowId);
+  if (row) row.unitsId = Number(e.target.value);
+  renderFodmapPreview();
+});
+
+$('#meal-ingredients').addEventListener('click', (e) => {
+  const resultItem = e.target.closest('.result-item');
+  if (resultItem) {
+    const rowId = Number(resultItem.closest('.meal-food-results').dataset.rowId);
+    const row = mealRows.find((r) => r.id === rowId);
+    if (row) row.selectedFood = { id: Number(resultItem.dataset.id), name: resultItem.dataset.name, ...JSON.parse(resultItem.dataset.fodmap) };
+    renderMealRows();
+    updateMealNameSuggestion();
+    return;
+  }
+  const clearBtn = e.target.closest('.meal-clear-food');
+  if (clearBtn) {
+    const row = mealRows.find((r) => r.id === Number(clearBtn.dataset.rowId));
+    if (row) row.selectedFood = null;
+    renderMealRows();
+    updateMealNameSuggestion();
+    return;
+  }
+  const toggleBtn = e.target.closest('.meal-mode-toggle');
+  if (toggleBtn) {
+    const row = mealRows.find((r) => r.id === Number(toggleBtn.dataset.rowId));
+    if (row) { row.mode = row.mode === 'custom' ? 'search' : 'custom'; row.selectedFood = null; row.customName = ''; }
+    renderMealRows();
+    updateMealNameSuggestion();
+    return;
+  }
+  const removeBtn = e.target.closest('.meal-row-remove');
+  if (removeBtn && !removeBtn.disabled) {
+    mealRows = mealRows.filter((r) => r.id !== Number(removeBtn.dataset.rowId));
+    renderMealRows();
+    updateMealNameSuggestion();
+  }
+});
+
+$('#meal-add-ingredient').addEventListener('click', () => {
+  mealRows.push(newMealRow());
+  renderMealRows();
+});
+
+$('#meal-name').addEventListener('input', () => {
+  mealNameTouched = true;
+  updateMealSubmitState();
+});
+
+$('#food-submit').addEventListener('click', async () => {
+  const btn = $('#food-submit');
+  btn.disabled = true;
+  try {
+    const name = $('#meal-name').value.trim();
+    const when = $('#food-when').value;
+    const items = mealRows.map((r) => (r.mode === 'custom'
+      ? { customName: r.customName.trim(), amount: r.amount, unitsId: r.unitsId }
+      : { fid: r.selectedFood.id, amount: r.amount, unitsId: r.unitsId }));
+    await api('api/log/meal', { method: 'POST', body: JSON.stringify({ name, items, when }) });
+    toast(`Logged ${name}`);
+    mealRows = [newMealRow()];
+    mealNameTouched = false;
+    $('#meal-name').value = '';
+    renderMealRows();
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    updateMealSubmitState();
+  }
+});
 
 // datetime-local wants "YYYY-MM-DDTHH:mm" in LOCAL time (no timezone suffix).
 function nowForInput() {
@@ -58,107 +268,6 @@ async function checkStatus() {
     $('#setup-banner').classList.remove('hidden');
   }
 }
-
-// ---------- food search ----------
-let foodSearchTimer = null;
-$('#food-search').addEventListener('input', (e) => {
-  const q = e.target.value;
-  clearTimeout(foodSearchTimer);
-  foodSearchTimer = setTimeout(() => runFoodSearch(q), 150);
-});
-
-async function runFoodSearch(q) {
-  const box = $('#food-results');
-  if (!q.trim()) { box.classList.add('hidden'); box.innerHTML = ''; return; }
-  const items = await api(`api/foods?q=${encodeURIComponent(q)}`);
-  if (!items.length) {
-    box.innerHTML = '<div class="no-results">No foods match that search</div>';
-  } else {
-    box.innerHTML = items.map((f) =>
-      `<div class="result-item" data-id="${f.id}" data-name="${escapeAttr(f.name)}">${escapeHtml(f.name)}</div>`
-    ).join('');
-  }
-  box.classList.remove('hidden');
-}
-
-$('#food-results').addEventListener('click', (e) => {
-  const item = e.target.closest('.result-item');
-  if (!item || !item.dataset.id) return;
-  selectedFood = { id: Number(item.dataset.id), name: item.dataset.name };
-  $('#food-selected-name').textContent = selectedFood.name;
-  $('#food-selected').classList.remove('hidden');
-  $('#food-search').value = '';
-  $('#food-results').classList.add('hidden');
-  updateFoodSubmitState();
-});
-
-$('#food-clear').addEventListener('click', () => {
-  selectedFood = null;
-  $('#food-selected').classList.add('hidden');
-  updateFoodSubmitState();
-});
-
-// ---------- custom food fallback ----------
-$('#food-custom-toggle').addEventListener('click', () => {
-  customFoodMode = !customFoodMode;
-  $('#food-custom-row').classList.toggle('hidden', !customFoodMode);
-  $('#food-custom-toggle').textContent = customFoodMode
-    ? 'Search the food database instead'
-    : "Can't find it? Enter it manually";
-  if (customFoodMode) {
-    selectedFood = null;
-    $('#food-selected').classList.add('hidden');
-    $('#food-search').value = '';
-    $('#food-results').classList.add('hidden');
-  } else {
-    $('#food-custom-name').value = '';
-  }
-  updateFoodSubmitState();
-});
-
-$('#food-custom-name').addEventListener('input', updateFoodSubmitState);
-
-function updateFoodSubmitState() {
-  $('#food-submit').disabled = customFoodMode
-    ? !$('#food-custom-name').value.trim()
-    : !selectedFood;
-}
-
-$$('.step-btn[data-step="food"]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const dir = Number(btn.dataset.dir);
-    foodAmount = Math.max(0.25, Math.round((foodAmount + dir * 0.25) * 100) / 100);
-    $('#food-amount-val').textContent = foodAmount;
-  });
-});
-
-$('#food-submit').addEventListener('click', async () => {
-  const when = $('#food-when').value;
-  const btn = $('#food-submit');
-  btn.disabled = true;
-  try {
-    if (customFoodMode) {
-      const name = $('#food-custom-name').value.trim();
-      if (!name) return;
-      await api('api/log/custom-food', { method: 'POST', body: JSON.stringify({ name, when }) });
-      toast(`Logged ${name}`);
-      $('#food-custom-name').value = '';
-    } else {
-      if (!selectedFood) return;
-      await api('api/log/food', {
-        method: 'POST',
-        body: JSON.stringify({ fid: selectedFood.id, name: selectedFood.name, amount: foodAmount, when }),
-      });
-      toast(`Logged ${selectedFood.name}`);
-      selectedFood = null;
-      $('#food-selected').classList.add('hidden');
-    }
-  } catch (err) {
-    toast(err.message, true);
-  } finally {
-    updateFoodSubmitState();
-  }
-});
 
 // ---------- symptoms ----------
 async function loadSymptoms() {
@@ -441,3 +550,4 @@ function escapeAttr(s) { return escapeHtml(s); }
 // ---------- init ----------
 checkStatus();
 loadSymptoms();
+renderMealRows();

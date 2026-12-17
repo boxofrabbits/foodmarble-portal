@@ -32,25 +32,12 @@
         <div class="card">
           <h2>🍽️ Log food</h2>
           <div class="field">
-            <input id="food-search" type="text" placeholder="Search foods… (e.g. apple, chicken)" autocomplete="off">
-            <div id="food-results" class="results hidden"></div>
+            <label for="meal-name">Meal name</label>
+            <input id="meal-name" type="text" placeholder="e.g. Fish and chips" autocomplete="off">
           </div>
-          <div id="food-selected" class="selected-chip hidden">
-            <span id="food-selected-name"></span>
-            <button id="food-clear" class="chip-x" aria-label="Clear">×</button>
-          </div>
-          <button id="food-custom-toggle" class="link-btn" type="button">Can't find it? Enter it manually</button>
-          <div id="food-custom-row" class="field hidden">
-            <input id="food-custom-name" type="text" placeholder="e.g. Mum's lasagne" autocomplete="off">
-          </div>
-          <div class="field stepper-row">
-            <label for="food-amount">Amount</label>
-            <div class="stepper">
-              <button class="step-btn" data-step="food" data-dir="-1">−</button>
-              <span id="food-amount-val">1</span> serving(s)
-              <button class="step-btn" data-step="food" data-dir="1">+</button>
-            </div>
-          </div>
+          <div id="meal-ingredients"></div>
+          <button id="meal-add-ingredient" class="link-btn" type="button">+ Add another ingredient</button>
+          <div id="meal-fodmap-preview" class="fodmap-preview hidden"></div>
           <div class="field">
             <label for="food-when">When</label>
             <input id="food-when" type="datetime-local">
