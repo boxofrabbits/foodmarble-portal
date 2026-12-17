@@ -114,7 +114,11 @@ export class FoodMarbleApi {
   // two entries backdated to the same minute never collide.
   // points/personalisedPoints: optional, if a known real value is ever available (FoodMarble
   // does not compute these -- whatever is sent here is stored permanently, verbatim).
-  async insertFoodLog({ uid, fid, amount, label, occurredAt, points, personalisedPoints }) {
+  // unitsId: what `amount` is measured in -- confirmed by logging a known test item under each
+  // option in the real app and reading back the result: 2=grams (default), 3=millilitres,
+  // 7=ounces, 8=fluid ounces, 9=servings (amount is then a fraction/multiple of the food's own
+  // default serving size, bif07 in get_foods.php). 1/4/5/6 not seen.
+  async insertFoodLog({ uid, fid, amount, label, occurredAt, points, personalisedPoints, unitsId }) {
     const rowId = nextTs();
     const consumedOn = occurredAt || rowId;
     const meal = {
@@ -124,7 +128,7 @@ export class FoodMarbleApi {
     };
     const content = {
       uid, meal_created_on: rowId, custom_food_created_on: 0,
-      fid, amount, units_id: 2, type: 'BUILT_IN_FOOD', id: fid,
+      fid, amount, units_id: unitsId || 2, type: 'BUILT_IN_FOOD', id: fid,
     };
     const log = { consumed_on: consumedOn, created_on: rowId, logged_on: rowId, uid, uploaded: false };
     const result = await post('insert_all_meal_data.php', {
@@ -151,6 +155,8 @@ export class FoodMarbleApi {
   // separate calls as the user adds each ingredient one at a time; this sends it all in one.
   // points/personalisedPoints: optional, if a known real value is ever available (FoodMarble
   // does not compute these -- whatever is sent here is stored permanently, verbatim).
+  // Each item may set its own unitsId -- see insertFoodLog for the confirmed meanings
+  // (2=grams default, 3=millilitres, 7=ounces, 8=fluid ounces, 9=servings).
   async insertMealLog({ uid, label, items, occurredAt, points, personalisedPoints }) {
     const rowId = nextTs();
     const consumedOn = occurredAt || rowId;
@@ -164,17 +170,17 @@ export class FoodMarbleApi {
       if (item.fid !== undefined) {
         return {
           uid, meal_created_on: rowId, custom_food_created_on: 0,
-          fid: item.fid, amount: item.amount, units_id: 2, type: 'BUILT_IN_FOOD', id: item.fid,
+          fid: item.fid, amount: item.amount, units_id: item.unitsId || 2, type: 'BUILT_IN_FOOD', id: item.fid,
         };
       }
       const customId = nextTs();
       customFoods.push({
         custom_food_created_on: customId, label: item.customName, sub_label: null,
-        default_quantity: item.amount, default_units_id: 2, uploaded: false, hidden: false,
+        default_quantity: item.amount, default_units_id: item.unitsId || 2, uploaded: false, hidden: false,
       });
       return {
         uid, meal_created_on: rowId, custom_food_created_on: customId,
-        fid: 0, amount: item.amount, units_id: 2, type: 'CUSTOM_FOOD', id: customId,
+        fid: 0, amount: item.amount, units_id: item.unitsId || 2, type: 'CUSTOM_FOOD', id: customId,
       };
     });
     const log = { consumed_on: consumedOn, created_on: rowId, logged_on: rowId, uid, uploaded: false };

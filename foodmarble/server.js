@@ -451,14 +451,17 @@ app.get('/api/external/:externalId', (req, res) => {
 
 // points/personalisedPoints: optional. FoodMarble does not compute these -- whatever is sent
 // (or 0, if omitted) is stored permanently, verbatim.
+// unitsId: 2=grams (default), 3=millilitres, 7=ounces, 8=fluid ounces, 9=servings -- confirmed
+// by logging a known test item under each option in the real app and reading back the result.
 app.post('/api/log/food', (req, res) => handleLogged(req, res, async () => {
-  const { fid, name, amount, points, personalisedPoints } = req.body;
+  const { fid, name, amount, points, personalisedPoints, unitsId } = req.body;
   const occurredAt = parseWhen(req);
   const a = await ensureApi();
   const { ts, result } = await a.insertFoodLog({
     uid: accountUserId, fid: Number(fid), amount: Number(amount), label: name, occurredAt,
     points: points !== undefined ? Number(points) : undefined,
     personalisedPoints: personalisedPoints !== undefined ? Number(personalisedPoints) : undefined,
+    unitsId: unitsId !== undefined ? Number(unitsId) : undefined,
   });
   const id = `food:${ts}`;
   markPortal(id);
@@ -477,8 +480,9 @@ app.post('/api/log/meal', (req, res) => handleLogged(req, res, async () => {
     if (!Number.isFinite(Number(it.amount))) {
       throw Object.assign(new Error('Each item needs a numeric amount.'), { status: 400 });
     }
-    if (it.fid !== undefined) return { fid: Number(it.fid), amount: Number(it.amount) };
-    if (it.customName && it.customName.trim()) return { customName: it.customName.trim(), amount: Number(it.amount) };
+    const unitsId = it.unitsId !== undefined ? Number(it.unitsId) : undefined;
+    if (it.fid !== undefined) return { fid: Number(it.fid), amount: Number(it.amount), unitsId };
+    if (it.customName && it.customName.trim()) return { customName: it.customName.trim(), amount: Number(it.amount), unitsId };
     throw Object.assign(new Error('Each item needs either fid (a real food) or customName (a custom ingredient).'), { status: 400 });
   });
   const { points, personalisedPoints } = req.body;
