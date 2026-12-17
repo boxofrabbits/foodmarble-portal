@@ -32,6 +32,42 @@ function saveState(state) {
 
 const FOODS = JSON.parse(fs.readFileSync(path.join(__dirname, 'lib', 'foods.json'), 'utf8'));
 const SYMPTOMS = JSON.parse(fs.readFileSync(path.join(__dirname, 'lib', 'symptoms.json'), 'utf8'));
+const FOOD_BY_ID = new Map(FOODS.map((f) => [f.id, f]));
+
+// Decoded from real FOODMAP-screen readbacks in the app, cross-checked against several foods:
+// every bifNN FODMAP field is grams PER 100g of the food (not per its default serving, which
+// is what broke the very first "points" check). fructose=bif10, lactose=bif11, sorbitol=bif12,
+// mannitol=bif13 (inferred by position/plausibility, not independently confirmed), inulin=bif14,
+// fos=bif15, gos=bif16. See API_NOTES.md for the confirmed examples.
+const FODMAP_KEYS = ['fructose', 'lactose', 'sorbitol', 'mannitol', 'inulin', 'fos', 'gos'];
+const GRAMS_PER_OZ = 28.3495231;
+
+// Converts a logged amount+unitsId to grams for a known food, or null if unsupported --
+// 3 (millilitres) and 8 (fluid ounces) need a food-specific density this project doesn't have.
+function toGrams(food, amount, unitsId) {
+  const u = unitsId || 2;
+  if (u === 2) return amount;
+  if (u === 7) return amount * GRAMS_PER_OZ;
+  if (u === 9 && food.bif07 && food.bif09) return (amount * food.bif07) / food.bif09;
+  return null;
+}
+
+// items: [{fid, amount, unitsId}]. Custom (non-fid) items and any item in an unsupported unit
+// are skipped (counted in skippedItems) rather than silently treated as zero.
+function computeFodmapTotals(items) {
+  const totals = Object.fromEntries(FODMAP_KEYS.map((k) => [k, 0]));
+  let skippedItems = 0;
+  let countedItems = 0;
+  for (const item of items) {
+    const food = item.fid !== undefined ? FOOD_BY_ID.get(item.fid) : null;
+    const grams = food ? toGrams(food, item.amount, item.unitsId) : null;
+    if (grams == null) { skippedItems++; continue; }
+    countedItems++;
+    for (const k of FODMAP_KEYS) totals[k] += ((food[k] || 0) * grams) / 100;
+  }
+  for (const k of FODMAP_KEYS) totals[k] = Math.round(totals[k] * 100) / 100;
+  return { totals, countedItems, skippedItems };
+}
 const SYMPTOM_NAME_BY_ID = new Map(SYMPTOMS.map((s) => [s.id, s.name]));
 
 // Tracks ids (the same "type:timestamp" ids /api/history uses) this add-on itself has
@@ -465,7 +501,8 @@ app.post('/api/log/food', (req, res) => handleLogged(req, res, async () => {
   });
   const id = `food:${ts}`;
   markPortal(id);
-  return { ok: true, id, ...summarizeResult(result) };
+  const { totals: fodmap } = computeFodmapTotals([{ fid: Number(fid), amount: Number(amount), unitsId: unitsId !== undefined ? Number(unitsId) : undefined }]);
+  return { ok: true, id, fodmap, ...summarizeResult(result) };
 }));
 
 // Multi-item meal: {name, when?, items: [...]}. Each item is either {fid, amount} (a real
@@ -495,7 +532,12 @@ app.post('/api/log/meal', (req, res) => handleLogged(req, res, async () => {
   });
   const id = `food:${ts}`;
   markPortal(id);
-  return { ok: true, id, ...summarizeResult(result) };
+  const { totals: fodmap, skippedItems } = computeFodmapTotals(normalized);
+  return {
+    ok: true, id, fodmap,
+    ...(skippedItems ? { fodmapNote: `${skippedItems} item(s) excluded from fodmap totals (custom ingredient, or logged in millilitres/fluid ounces, which this add-on can't convert to grams).` } : {}),
+    ...summarizeResult(result),
+  };
 }));
 
 // Fallback when the food picker doesn't have the real thing: a label-only entry,
