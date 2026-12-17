@@ -138,9 +138,12 @@ export class FoodMarbleApi {
 
   // Multi-item meal: items is [{fid, amount}, ...] for real food-database items, and/or
   // [{customName, amount}, ...] for a custom (non-database) ingredient -- both can be mixed in
-  // the same meal. FoodMarble computes points/FODMAP server-side from the real items (confirmed:
-  // a meal sent with points:0 came back from get_all_meal_data.php with its real computed
-  // value). The custom-ingredient shape is confirmed from a real capture: the app defines it as
+  // the same meal. Points/FODMAP are NOT computed server-side -- re-checked a real capture
+  // directly: the real app's own insert for "Guacamole" sent points:11 in the REQUEST itself,
+  // not 0. FoodMarble just stores whatever points value the client sends, verbatim; a meal
+  // logged here with points:0 (below) genuinely stores 0 permanently. The real app computes
+  // this client-side from undecoded nutrition fields in get_foods.php -- not reproduced here.
+  // The custom-ingredient shape is confirmed from a real capture: the app defines it as
   // its own custom_foods[] row first (own id, "CUSTOM_FOOD" type, fid:0 placeholder), then
   // references it the same way a real item is referenced -- the app does this across several
   // separate calls as the user adds each ingredient one at a time; this sends it all in one.
