@@ -47,6 +47,11 @@ function markPortal(id) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.writeFileSync(portalIdsFile, JSON.stringify([...portalIds]));
 }
+function unmarkPortal(id) {
+  portalIds.delete(id);
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(portalIdsFile, JSON.stringify([...portalIds]));
+}
 
 // One-time migration: entries this add-on logged before v0.4.0 (the real-history rebuild) were
 // tracked in a local JSON store (lib/db.js, since removed) instead of portalIds, so they show
@@ -64,7 +69,6 @@ function markPortal(id) {
     let id = null;
     if (e.type === 'food' && e.apiRef?.loggedOn) id = `food:${e.apiRef.loggedOn}`;
     else if (e.type === 'symptom' && e.apiRef?.createdOn) id = `symptom:${e.apiRef.createdOn}`;
-    console.log(`[foodmarble-portal] legacy entry: type=${e.type} candidateId=${id} occurredAt=${e.occurredAt} apiRef=${JSON.stringify(e.apiRef)}`);
     if (id && !portalIds.has(id)) { markPortal(id); added++; }
   }
   if (added) console.log(`[foodmarble-portal] backfilled ${added} pre-v0.4.0 entry id(s) from legacy db.json`);
@@ -176,6 +180,17 @@ app.get('/api/symptoms', (req, res) => {
 // past entries logged against it are untouched, it just stops being offered as an option. Body:
 // {hidden?: boolean (default true)}. Looks the label up live first since the real update call
 // needs its exact current name/commonSymptom flag, not just its id.
+// Manual correction for the source tag: entries written before this add-on existed (e.g. via
+// its earlier Home Assistant-dashboard prototype, which kept no id-tracking file at all) can't
+// be recovered programmatically -- this lets a caller who knows better fix one by hand.
+app.post('/api/history/:id/mark-source', (req, res) => {
+  const { source } = req.body;
+  if (source === 'portal') markPortal(req.params.id);
+  else if (source === 'app') unmarkPortal(req.params.id);
+  else return res.status(400).json({ error: 'source must be "portal" or "app".' });
+  res.json({ ok: true, id: req.params.id, source });
+});
+
 app.post('/api/symptoms/:labelId/hide', async (req, res) => {
   try {
     const labelId = Number(req.params.labelId);
