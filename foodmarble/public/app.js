@@ -41,7 +41,7 @@ async function api(path, opts) {
 // ---------- setup banner ----------
 async function checkStatus() {
   try {
-    const status = await api('/api/status');
+    const status = await api('api/status');
     $('#setup-banner').classList.toggle('hidden', status.configured);
   } catch {
     $('#setup-banner').classList.remove('hidden');
@@ -59,7 +59,7 @@ $('#food-search').addEventListener('input', (e) => {
 async function runFoodSearch(q) {
   const box = $('#food-results');
   if (!q.trim()) { box.classList.add('hidden'); box.innerHTML = ''; return; }
-  const items = await api(`/api/foods?q=${encodeURIComponent(q)}`);
+  const items = await api(`api/foods?q=${encodeURIComponent(q)}`);
   if (!items.length) {
     box.innerHTML = '<div class="no-results">No foods match that search</div>';
   } else {
@@ -100,7 +100,7 @@ $('#food-submit').addEventListener('click', async () => {
   const btn = $('#food-submit');
   btn.disabled = true;
   try {
-    await api('/api/log/food', {
+    await api('api/log/food', {
       method: 'POST',
       body: JSON.stringify({ fid: selectedFood.id, name: selectedFood.name, amount: foodAmount }),
     });
@@ -116,7 +116,7 @@ $('#food-submit').addEventListener('click', async () => {
 
 // ---------- symptoms ----------
 async function loadSymptoms() {
-  symptoms = await api('/api/symptoms');
+  symptoms = await api('api/symptoms');
   $('#symptom-chips').innerHTML = symptoms.map((s) =>
     `<button type="button" class="symptom-chip" data-id="${s.id}" data-name="${escapeAttr(s.name)}">${escapeHtml(s.name)}</button>`
   ).join('');
@@ -141,7 +141,7 @@ $('#symptom-submit').addEventListener('click', async () => {
   btn.disabled = true;
   try {
     const score = Number($('#symptom-score').value);
-    await api('/api/log/symptom', {
+    await api('api/log/symptom', {
       method: 'POST',
       body: JSON.stringify({ labelId: selectedSymptom.id, labelName: selectedSymptom.name, score }),
     });
@@ -163,14 +163,14 @@ $('#stress-score').addEventListener('input', (e) => {
 
 $('#sleep-submit').addEventListener('click', async () => {
   try {
-    await api('/api/log/sleep', { method: 'POST', body: JSON.stringify({ score: Number($('#sleep-score').value) }) });
+    await api('api/log/sleep', { method: 'POST', body: JSON.stringify({ score: Number($('#sleep-score').value) }) });
     toast('Sleep score logged');
   } catch (err) { toast(err.message, true); }
 });
 
 $('#stress-submit').addEventListener('click', async () => {
   try {
-    await api('/api/log/stress', { method: 'POST', body: JSON.stringify({ score: Number($('#stress-score').value) }) });
+    await api('api/log/stress', { method: 'POST', body: JSON.stringify({ score: Number($('#stress-score').value) }) });
     toast('Stress score logged');
   } catch (err) { toast(err.message, true); }
 });
@@ -189,7 +189,7 @@ function dayLabel(ts) {
 }
 
 async function loadHistory() {
-  const entries = await api('/api/history?days=30');
+  const entries = await api('api/history?days=30');
   const list = $('#history-list');
   $('#history-empty').classList.toggle('hidden', entries.length > 0);
   if (!entries.length) { list.innerHTML = ''; return; }
@@ -230,7 +230,7 @@ $('#history-list').addEventListener('click', async (e) => {
   if (!btn || btn.disabled) return;
   if (!confirm('Delete this entry from FoodMarble?')) return;
   try {
-    await api(`/api/history/${btn.dataset.id}`, { method: 'DELETE' });
+    await api(`api/history/${btn.dataset.id}`, { method: 'DELETE' });
     toast('Deleted');
     loadHistory();
   } catch (err) {
