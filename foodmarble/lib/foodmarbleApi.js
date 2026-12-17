@@ -92,8 +92,10 @@ export class FoodMarbleApi {
   }
 
   // Includes custom symptoms the account has created, not just the stock ones.
+  // include_expanded_defaults is required to get back built-in-but-special labels like
+  // "Stool Form" (confirmed: omitting it drops that label from the response entirely).
   async getSymptoms() {
-    return post('get_symptoms.php', this._creds());
+    return post('get_symptoms.php', { ...this._creds(), include_expanded_defaults: true });
   }
 
   // `medications` is FoodMarble's global catalog (all returned as uid:0, hidden:true in
