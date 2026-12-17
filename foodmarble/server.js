@@ -48,6 +48,19 @@ function markPortal(id) {
   fs.writeFileSync(portalIdsFile, JSON.stringify([...portalIds]));
 }
 
+// Client-supplied idempotency key, e.g. for safely retrying a timed-out call without
+// double-logging. Keyed on the caller's own externalId, never FoodMarble's row id.
+const externalIdsFile = path.join(DATA_DIR, 'external_ids.json');
+function loadExternalIds() {
+  try { return JSON.parse(fs.readFileSync(externalIdsFile, 'utf8')); } catch { return {}; }
+}
+const externalIds = loadExternalIds();
+function saveExternalId(key, record) {
+  externalIds[key] = record;
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(externalIdsFile, JSON.stringify(externalIds, null, 2));
+}
+
 // FoodMarble's insert_*.php responses carry real inserted/skipped/failed counts -- surface
 // them instead of a bare {ok:true}, so a silent skip (e.g. a reused timestamp) is visible.
 function summarizeResult(result) {
@@ -56,15 +69,34 @@ function summarizeResult(result) {
   return { inserted, failed, skipped, message };
 }
 
-// ISO 8601 with the server's own local offset (not UTC) -- e.g. "2026-12-17T08:30:00+00:00".
+// Europe/London time, computed deterministically (no Intl/ICU dependency -- Alpine's nodejs
+// package can ship without full timezone data, so this doesn't rely on it). UK/EU law fixes
+// BST as: starts last Sunday in March 01:00 UTC, ends last Sunday in October 01:00 UTC.
+function lastSundayUtc(year, monthIndex0) {
+  const d = new Date(Date.UTC(year, monthIndex0 + 1, 1) - 86400000); // last day of target month
+  d.setUTCDate(d.getUTCDate() - d.getUTCDay());
+  return d;
+}
+function isBstAt(utcMs) {
+  const year = new Date(utcMs).getUTCFullYear();
+  const start = lastSundayUtc(year, 2); start.setUTCHours(1, 0, 0, 0);
+  const end = lastSundayUtc(year, 9); end.setUTCHours(1, 0, 0, 0);
+  return utcMs >= start.getTime() && utcMs < end.getTime();
+}
+
+// ISO 8601 in Europe/London time, e.g. "2026-12-17T08:30:00+00:00" (GMT) or
+// "2026-07-15T13:30:00+01:00" (BST) -- always this, regardless of the container's own TZ.
 function toLocalIso(ms) {
-  const d = new Date(ms);
+  const bst = isBstAt(ms);
+  const d = new Date(ms + (bst ? 3600000 : 0));
   const pad = (n) => String(n).padStart(2, '0');
-  const offsetMin = -d.getTimezoneOffset();
-  const sign = offsetMin >= 0 ? '+' : '-';
-  const offH = pad(Math.floor(Math.abs(offsetMin) / 60));
-  const offM = pad(Math.abs(offsetMin) % 60);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${sign}${offH}:${offM}`;
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}${bst ? '+01:00' : '+00:00'}`;
+}
+
+// Converts a London wall-clock date/time to the correct UTC instant, BST-aware.
+function londonWallClockToUtcMs(y, mo, d, h, mi, s) {
+  const guessUtc = Date.UTC(y, mo - 1, d, h, mi, s || 0);
+  return isBstAt(guessUtc) ? guessUtc - 3600000 : guessUtc;
 }
 
 // Accepts either an epoch-ms string or anything Date can parse (e.g. an ISO string).
@@ -154,6 +186,9 @@ app.get('/api/tests', async (req, res) => {
       ch4_ppm: t.ch4_ppm,
       duration: t.duration,
       is_practice: t.is_practice === 't' || t.is_practice === true,
+      challengeCreatedOn: t.challenge_created_on,
+      title: t.title || null,
+      description: t.description || null,
     }));
     out.sort((a2, b2) => b2.occurredAt - a2.occurredAt);
     if (from != null) out = out.filter((t) => t.occurredAt >= from);
@@ -164,8 +199,115 @@ app.get('/api/tests', async (req, res) => {
   }
 });
 
-// Real account history, pulled live from FoodMarble on every request — confirmed real reads,
-// not a local shadow copy. See API_NOTES.md "v4" for how this was discovered and confirmed.
+// Shared by /api/history and /api/day — fetches every real data source and normalizes into
+// one flat, chronologically-sortable list. Not a local shadow copy: a fresh live fetch each
+// call. See API_NOTES.md "v4" for how read-back was discovered and confirmed.
+async function buildHistoryEntries(a) {
+  const [mealData, testData, symptomEntries, sleepScores, stressScores, notes, liveSymptoms, periodLogs, medData] = await Promise.all([
+    a.getAllMealData(), a.getAllTestData(), a.getSymptomEntries(),
+    a.getSleepScores(), a.getStressScores(), a.getNotes(),
+    a.getSymptoms().catch(() => null), // best-effort: falls back to the bundled list below
+    a.getPeriodLogs(), a.getAllMedData(),
+  ]);
+
+  // Prefer live symptom definitions (includes any custom ones the account has created);
+  // fall back to the bundled static list only if that call failed.
+  const symptomNameById = liveSymptoms
+    ? new Map(liveSymptoms.map((s) => [s.symptom_created_on, s.label]))
+    : SYMPTOM_NAME_BY_ID;
+
+  const mealByCreatedOn = new Map((mealData.meals || []).map((m) => [m.meal_created_on, m]));
+  const entries = [];
+
+  for (const log of mealData.meal_logs || []) {
+    // meal_logs rows have no meal_created_on field at all — the real link is
+    // log.created_on === meal.meal_created_on (both set to the same ts on insert).
+    const meal = mealByCreatedOn.get(log.created_on);
+    entries.push({
+      id: `food:${log.logged_on}`,
+      type: 'food',
+      label: meal ? meal.label : '(meal definition not found)',
+      detail: meal && meal.points ? `${meal.points} points` : null,
+      occurredAt: log.consumed_on,
+      deletable: true,
+    });
+  }
+
+  for (const t of testData.tests || []) {
+    entries.push({
+      id: `test:${t.test_created_on}`,
+      type: 'test',
+      label: 'Breath test',
+      detail: `H2: ${t.h2_ppm != null ? Number(t.h2_ppm).toFixed(1) : '?'} ppm · CH4: ${t.ch4_ppm != null ? Number(t.ch4_ppm).toFixed(1) : '?'} ppm`,
+      occurredAt: t.test_created_on,
+      deletable: false,
+      challengeCreatedOn: t.challenge_created_on,
+      title: t.title || null,
+      description: t.description || null,
+    });
+  }
+
+  for (const s of symptomEntries || []) {
+    entries.push({
+      id: `symptom:${s.created_on}`,
+      type: 'symptom',
+      label: symptomNameById.get(s.symptom_label_created_on) || 'Unknown symptom',
+      symptomLabelId: s.symptom_label_created_on,
+      detail: `severity ${s.symptom_score}`,
+      occurredAt: s.pertains_to,
+      deletable: true,
+    });
+  }
+
+  for (const s of sleepScores || []) {
+    entries.push({
+      id: `sleep:${s.created_on}`, type: 'sleep', label: 'Sleep score',
+      detail: String(s.sleep_score), occurredAt: s.pertains_to, deletable: false,
+    });
+  }
+
+  for (const s of stressScores || []) {
+    entries.push({
+      id: `stress:${s.created_on}`, type: 'stress', label: 'Stress score',
+      detail: String(s.stress_score), occurredAt: s.pertains_to, deletable: false,
+    });
+  }
+
+  for (const n of notes || []) {
+    entries.push({
+      id: `note:${n.created_on}`, type: 'note', label: n.text,
+      detail: null, occurredAt: n.pertains_to, deletable: false,
+    });
+  }
+
+  for (const p of periodLogs || []) {
+    entries.push({
+      id: `period:${p.created_on}`, type: 'period', label: 'Period',
+      detail: `${p.duration} day(s)`, occurredAt: p.pertains_to, deletable: false,
+    });
+  }
+
+  const medByCreatedOn = new Map((medData.medications || []).map((m) => [m.med_created_on, m]));
+  for (const e of medData.medication_entries || []) {
+    const med = medByCreatedOn.get(e.med_created_on);
+    entries.push({
+      id: `med:${e.med_logged_on}`,
+      type: 'med',
+      label: med ? med.trade_name : '(medication not found)',
+      detail: `dose ${e.dose}`,
+      occurredAt: e.med_consumed_on,
+      deletable: false,
+    });
+  }
+
+  entries.sort((a2, b2) => b2.occurredAt - a2.occurredAt);
+  return entries.map((e) => ({
+    ...e,
+    occurredAtIso: toLocalIso(e.occurredAt),
+    source: portalIds.has(e.id) ? 'portal' : 'app',
+  }));
+}
+
 app.get('/api/history', async (req, res) => {
   try {
     const days = req.query.days ? Number(req.query.days) : undefined;
@@ -173,107 +315,7 @@ app.get('/api/history', async (req, res) => {
     const to = req.query.to ? parseFilterTime(req.query.to) : null;
     const typeFilter = req.query.type ? new Set(String(req.query.type).split(',').map((s) => s.trim())) : null;
     const a = await ensureApi();
-
-    const [mealData, testData, symptomEntries, sleepScores, stressScores, notes, liveSymptoms, periodLogs, medData] = await Promise.all([
-      a.getAllMealData(), a.getAllTestData(), a.getSymptomEntries(),
-      a.getSleepScores(), a.getStressScores(), a.getNotes(),
-      a.getSymptoms().catch(() => null), // best-effort: falls back to the bundled list below
-      a.getPeriodLogs(), a.getAllMedData(),
-    ]);
-
-    // Prefer live symptom definitions (includes any custom ones the account has created);
-    // fall back to the bundled static list only if that call failed.
-    const symptomNameById = liveSymptoms
-      ? new Map(liveSymptoms.map((s) => [s.symptom_created_on, s.label]))
-      : SYMPTOM_NAME_BY_ID;
-
-    const mealByCreatedOn = new Map((mealData.meals || []).map((m) => [m.meal_created_on, m]));
-    const entries = [];
-
-    for (const log of mealData.meal_logs || []) {
-      // meal_logs rows have no meal_created_on field at all — the real link is
-      // log.created_on === meal.meal_created_on (both set to the same ts on insert).
-      const meal = mealByCreatedOn.get(log.created_on);
-      entries.push({
-        id: `food:${log.logged_on}`,
-        type: 'food',
-        label: meal ? meal.label : '(meal definition not found)',
-        detail: meal && meal.points ? `${meal.points} points` : null,
-        occurredAt: log.consumed_on,
-        deletable: true,
-      });
-    }
-
-    for (const t of testData.tests || []) {
-      entries.push({
-        id: `test:${t.test_created_on}`,
-        type: 'test',
-        label: 'Breath test',
-        detail: `H2: ${t.h2_ppm != null ? Number(t.h2_ppm).toFixed(1) : '?'} ppm · CH4: ${t.ch4_ppm != null ? Number(t.ch4_ppm).toFixed(1) : '?'} ppm`,
-        occurredAt: t.test_created_on,
-        deletable: false,
-      });
-    }
-
-    for (const s of symptomEntries || []) {
-      entries.push({
-        id: `symptom:${s.created_on}`,
-        type: 'symptom',
-        label: symptomNameById.get(s.symptom_label_created_on) || 'Unknown symptom',
-        symptomLabelId: s.symptom_label_created_on,
-        detail: `severity ${s.symptom_score}`,
-        occurredAt: s.pertains_to,
-        deletable: true,
-      });
-    }
-
-    for (const s of sleepScores || []) {
-      entries.push({
-        id: `sleep:${s.created_on}`, type: 'sleep', label: 'Sleep score',
-        detail: String(s.sleep_score), occurredAt: s.pertains_to, deletable: false,
-      });
-    }
-
-    for (const s of stressScores || []) {
-      entries.push({
-        id: `stress:${s.created_on}`, type: 'stress', label: 'Stress score',
-        detail: String(s.stress_score), occurredAt: s.pertains_to, deletable: false,
-      });
-    }
-
-    for (const n of notes || []) {
-      entries.push({
-        id: `note:${n.created_on}`, type: 'note', label: n.text,
-        detail: null, occurredAt: n.pertains_to, deletable: false,
-      });
-    }
-
-    for (const p of periodLogs || []) {
-      entries.push({
-        id: `period:${p.created_on}`, type: 'period', label: 'Period',
-        detail: `${p.duration} day(s)`, occurredAt: p.pertains_to, deletable: false,
-      });
-    }
-
-    const medByCreatedOn = new Map((medData.medications || []).map((m) => [m.med_created_on, m]));
-    for (const e of medData.medication_entries || []) {
-      const med = medByCreatedOn.get(e.med_created_on);
-      entries.push({
-        id: `med:${e.med_logged_on}`,
-        type: 'med',
-        label: med ? med.trade_name : '(medication not found)',
-        detail: `dose ${e.dose}`,
-        occurredAt: e.med_consumed_on,
-        deletable: false,
-      });
-    }
-
-    entries.sort((a, b) => b.occurredAt - a.occurredAt);
-    let out = entries.map((e) => ({
-      ...e,
-      occurredAtIso: toLocalIso(e.occurredAt),
-      source: portalIds.has(e.id) ? 'portal' : 'app',
-    }));
+    let out = await buildHistoryEntries(a);
     if (from != null) out = out.filter((e) => e.occurredAt >= from);
     if (to != null) out = out.filter((e) => e.occurredAt <= to);
     if (typeFilter) out = out.filter((e) => typeFilter.has(e.type));
@@ -283,133 +325,202 @@ app.get('/api/history', async (req, res) => {
   }
 });
 
-// req.body.when: a datetime-local string ("2026-12-17T08:30") from the browser, in the
-// user's own local time zone, or omitted entirely for "now". Returns ms epoch or undefined.
-function parseWhen(req) {
-  if (!req.body.when) return undefined;
-  const ms = new Date(req.body.when).getTime();
-  return Number.isFinite(ms) ? ms : undefined;
-}
-
-app.post('/api/log/food', async (req, res) => {
+// One day's full diary, Europe/London calendar day (BST-aware), ascending time order --
+// replaces separately calling /api/history + /api/tests and lining them up yourself.
+app.get('/api/day', async (req, res) => {
   try {
-    const { fid, name, amount } = req.body;
-    const occurredAt = parseWhen(req);
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(req.query.date || ''));
+    if (!m) return res.status(400).json({ error: 'date must be YYYY-MM-DD.' });
+    const [, y, mo, d] = m.map(Number);
+    const dayStart = londonWallClockToUtcMs(y, mo, d, 0, 0, 0);
+    const nextDay = new Date(dayStart); nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+    const dayEnd = londonWallClockToUtcMs(
+      nextDay.getUTCFullYear(), nextDay.getUTCMonth() + 1, nextDay.getUTCDate(), 0, 0, 0,
+    );
     const a = await ensureApi();
-    const { ts, result } = await a.insertFoodLog({ uid: accountUserId, fid: Number(fid), amount: Number(amount), label: name, occurredAt });
-    const id = `food:${ts}`;
-    markPortal(id);
-    res.json({ ok: true, id, ...summarizeResult(result) });
+    const entries = await buildHistoryEntries(a);
+    const out = entries
+      .filter((e) => e.occurredAt >= dayStart && e.occurredAt < dayEnd)
+      .sort((e1, e2) => e1.occurredAt - e2.occurredAt);
+    res.json({ date: `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`, entries: out });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }
 });
+
+// req.body.when, omitted entirely for "now". Two accepted forms:
+//  - A bare "YYYY-MM-DDTHH:mm[:ss]" (what a browser datetime-local input sends, no offset) is
+//    interpreted as Europe/London wall-clock time, BST-aware (e.g. correct across the March/
+//    October clock change).
+//  - Anything carrying an explicit offset or "Z" (e.g. "2026-12-17T08:30+00:00") is trusted
+//    as-is and parsed normally -- the caller's offset wins, no Europe/London assumption applied.
+function parseWhen(req) {
+  const raw = req.body.when;
+  if (!raw) return undefined;
+  if (/(Z|[+-]\d{2}:?\d{2})$/.test(raw)) {
+    const ms = new Date(raw).getTime();
+    return Number.isFinite(ms) ? ms : undefined;
+  }
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(raw);
+  if (!m) return undefined;
+  const [, y, mo, d, h, mi, s] = m;
+  return londonWallClockToUtcMs(Number(y), Number(mo), Number(d), Number(h), Number(mi), Number(s || 0));
+}
+
+// Wraps every log endpoint with optional externalId-based idempotency: if the caller sends
+// the same externalId again (e.g. retrying a timed-out call), the original result is replayed
+// instead of logging a second time. `fn` must return the plain response object (no res.json).
+async function handleLogged(req, res, fn) {
+  try {
+    const externalId = req.body.externalId;
+    if (externalId && externalIds[externalId]) {
+      return res.json({ ...externalIds[externalId].response, deduped: true });
+    }
+    const response = await fn();
+    if (externalId) saveExternalId(externalId, { response, ts: Date.now() });
+    res.json({ ...response, deduped: false });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+}
+
+app.get('/api/external/:externalId', (req, res) => {
+  const rec = externalIds[req.params.externalId];
+  if (!rec) return res.status(404).json({ error: 'No call recorded under that externalId.' });
+  res.json(rec);
+});
+
+app.post('/api/log/food', (req, res) => handleLogged(req, res, async () => {
+  const { fid, name, amount } = req.body;
+  const occurredAt = parseWhen(req);
+  const a = await ensureApi();
+  const { ts, result } = await a.insertFoodLog({ uid: accountUserId, fid: Number(fid), amount: Number(amount), label: name, occurredAt });
+  const id = `food:${ts}`;
+  markPortal(id);
+  return { ok: true, id, ...summarizeResult(result) };
+}));
+
+// Multi-item real-food meal: {name, when?, items: [{fid, amount}, ...]}. All items must come
+// from the food database (get_foods.php / GET /api/foods) -- no confirmed shape yet for mixing
+// a custom (non-database) ingredient into a multi-item meal; use /api/log/custom-food for a
+// fully custom, label-only entry instead.
+app.post('/api/log/meal', (req, res) => handleLogged(req, res, async () => {
+  const { name, items } = req.body;
+  if (!name || !name.trim()) throw Object.assign(new Error('Enter a meal name.'), { status: 400 });
+  if (!Array.isArray(items) || !items.length) throw Object.assign(new Error('items must be a non-empty array.'), { status: 400 });
+  for (const it of items) {
+    if (!Number.isFinite(Number(it.fid)) || !Number.isFinite(Number(it.amount))) {
+      throw Object.assign(new Error('Each item needs a numeric fid and amount — a custom (non-fid) item inside a multi-item meal is not supported yet.'), { status: 400 });
+    }
+  }
+  const occurredAt = parseWhen(req);
+  const a = await ensureApi();
+  const { ts, result } = await a.insertMealLog({
+    uid: accountUserId, label: name.trim(), occurredAt,
+    items: items.map((it) => ({ fid: Number(it.fid), amount: Number(it.amount) })),
+  });
+  const id = `food:${ts}`;
+  markPortal(id);
+  return { ok: true, id, ...summarizeResult(result) };
+}));
 
 // Fallback when the food picker doesn't have the real thing: a label-only entry,
 // same as /api/log/food but with no fid/amount/nutrition data.
-app.post('/api/log/custom-food', async (req, res) => {
-  try {
-    const { name } = req.body;
-    if (!name || !name.trim()) return res.status(400).json({ error: 'Enter a food name.' });
-    const occurredAt = parseWhen(req);
-    const a = await ensureApi();
-    const { ts, result } = await a.insertCustomFoodLog({ uid: accountUserId, label: name.trim(), occurredAt });
-    const id = `food:${ts}`;
-    markPortal(id);
-    res.json({ ok: true, id, ...summarizeResult(result) });
-  } catch (err) {
-    res.status(err.status || 500).json({ error: err.message });
-  }
-});
+app.post('/api/log/custom-food', (req, res) => handleLogged(req, res, async () => {
+  const { name } = req.body;
+  if (!name || !name.trim()) throw Object.assign(new Error('Enter a food name.'), { status: 400 });
+  const occurredAt = parseWhen(req);
+  const a = await ensureApi();
+  const { ts, result } = await a.insertCustomFoodLog({ uid: accountUserId, label: name.trim(), occurredAt });
+  const id = `food:${ts}`;
+  markPortal(id);
+  return { ok: true, id, ...summarizeResult(result) };
+}));
 
-app.post('/api/log/symptom', async (req, res) => {
-  try {
-    const { labelId, score } = req.body;
-    const occurredAt = parseWhen(req);
-    const a = await ensureApi();
-    const { ts, result } = await a.insertSymptomEntry({ uid: accountUserId, labelId: Number(labelId), score: Number(score), occurredAt });
-    const id = `symptom:${ts}`;
-    markPortal(id);
-    res.json({ ok: true, id, ...summarizeResult(result) });
-  } catch (err) {
-    res.status(err.status || 500).json({ error: err.message });
-  }
-});
+app.post('/api/log/symptom', (req, res) => handleLogged(req, res, async () => {
+  const { labelId, score } = req.body;
+  const occurredAt = parseWhen(req);
+  const a = await ensureApi();
+  const { ts, result } = await a.insertSymptomEntry({ uid: accountUserId, labelId: Number(labelId), score: Number(score), occurredAt });
+  const id = `symptom:${ts}`;
+  markPortal(id);
+  return { ok: true, id, ...summarizeResult(result) };
+}));
 
-app.post('/api/log/sleep', async (req, res) => {
-  try {
-    const { score } = req.body;
-    const occurredAt = parseWhen(req);
-    const a = await ensureApi();
-    const { ts, result } = await a.insertSleepScore({ score: Number(score), pertainsTo: occurredAt });
-    const id = `sleep:${ts}`;
-    markPortal(id);
-    res.json({ ok: true, id, ...summarizeResult(result) });
-  } catch (err) {
-    res.status(err.status || 500).json({ error: err.message });
-  }
-});
+app.post('/api/log/sleep', (req, res) => handleLogged(req, res, async () => {
+  const { score } = req.body;
+  const occurredAt = parseWhen(req);
+  const a = await ensureApi();
+  const { ts, result } = await a.insertSleepScore({ score: Number(score), pertainsTo: occurredAt });
+  const id = `sleep:${ts}`;
+  markPortal(id);
+  return { ok: true, id, ...summarizeResult(result) };
+}));
 
-app.post('/api/log/stress', async (req, res) => {
-  try {
-    const { score } = req.body;
-    const occurredAt = parseWhen(req);
-    const a = await ensureApi();
-    const { ts, result } = await a.insertStressScore({ score: Number(score), pertainsTo: occurredAt });
-    const id = `stress:${ts}`;
-    markPortal(id);
-    res.json({ ok: true, id, ...summarizeResult(result) });
-  } catch (err) {
-    res.status(err.status || 500).json({ error: err.message });
-  }
-});
+app.post('/api/log/stress', (req, res) => handleLogged(req, res, async () => {
+  const { score } = req.body;
+  const occurredAt = parseWhen(req);
+  const a = await ensureApi();
+  const { ts, result } = await a.insertStressScore({ score: Number(score), pertainsTo: occurredAt });
+  const id = `stress:${ts}`;
+  markPortal(id);
+  return { ok: true, id, ...summarizeResult(result) };
+}));
 
-app.post('/api/log/period', async (req, res) => {
-  try {
-    const { duration } = req.body;
-    const occurredAt = parseWhen(req);
-    const a = await ensureApi();
-    const { ts, result } = await a.insertPeriodLog({ uid: accountUserId, duration: Number(duration), pertainsTo: occurredAt });
-    const id = `period:${ts}`;
-    markPortal(id);
-    res.json({ ok: true, id, ...summarizeResult(result) });
-  } catch (err) {
-    res.status(err.status || 500).json({ error: err.message });
-  }
-});
+app.post('/api/log/period', (req, res) => handleLogged(req, res, async () => {
+  const { duration } = req.body;
+  const occurredAt = parseWhen(req);
+  const a = await ensureApi();
+  const { ts, result } = await a.insertPeriodLog({ uid: accountUserId, duration: Number(duration), pertainsTo: occurredAt });
+  const id = `period:${ts}`;
+  markPortal(id);
+  return { ok: true, id, ...summarizeResult(result) };
+}));
 
-app.post('/api/log/med', async (req, res) => {
-  try {
-    const { medCreatedOn, dose, unitsId } = req.body;
-    const occurredAt = parseWhen(req);
-    const a = await ensureApi();
-    const { ts, result } = await a.insertMedEntry({
-      uid: accountUserId, medCreatedOn: Number(medCreatedOn), dose: Number(dose),
-      unitsId: Number(unitsId), occurredAt,
-    });
-    const id = `med:${ts}`;
-    markPortal(id);
-    res.json({ ok: true, id, ...summarizeResult(result) });
-  } catch (err) {
-    res.status(err.status || 500).json({ error: err.message });
+app.post('/api/log/med', (req, res) => handleLogged(req, res, async () => {
+  const { medCreatedOn, dose, unitsId } = req.body;
+  const occurredAt = parseWhen(req);
+  const a = await ensureApi();
+  const { ts, result } = await a.insertMedEntry({
+    uid: accountUserId, medCreatedOn: Number(medCreatedOn), dose: Number(dose),
+    unitsId: Number(unitsId), occurredAt,
+  });
+  const id = `med:${ts}`;
+  markPortal(id);
+  return { ok: true, id, ...summarizeResult(result) };
+}));
+
+// Stool/bowel-movement logging: confirmed NOT a separate system -- it's a regular symptom
+// entry against FoodMarble's built-in "Stool Form" label, with symptom_score as the Bristol
+// type (1-7). Confirmed live from a real capture of the account owner logging one. Separate
+// descriptive tags (Painful, Mucus, Burning, ...) exist in the app (get_stool_tag_labels.php /
+// update_stool_tag_labels.php), but no insert call attaching a tag to a specific entry was ever
+// captured -- only the app toggling which tags are enabled/visible. Not implemented here.
+const STOOL_FORM_LABEL_ID = 946684800005;
+app.post('/api/log/stool', (req, res) => handleLogged(req, res, async () => {
+  const bt = Number(req.body.bristolType);
+  if (!Number.isFinite(bt) || bt < 1 || bt > 7) {
+    throw Object.assign(new Error('bristolType must be a number 1-7 (the Bristol stool scale).'), { status: 400 });
   }
-});
+  const occurredAt = parseWhen(req);
+  const a = await ensureApi();
+  const { ts, result } = await a.insertSymptomEntry({ uid: accountUserId, labelId: STOOL_FORM_LABEL_ID, score: bt, occurredAt });
+  const id = `symptom:${ts}`;
+  markPortal(id);
+  return { ok: true, id, ...summarizeResult(result) };
+}));
 
 // No confirmed delete shape for notes yet — this is insert-only.
-app.post('/api/log/note', async (req, res) => {
-  try {
-    const { text } = req.body;
-    if (!text || !text.trim()) return res.status(400).json({ error: 'Enter note text.' });
-    const occurredAt = parseWhen(req);
-    const a = await ensureApi();
-    const { ts, result } = await a.insertNote({ uid: accountUserId, text: text.trim(), when: occurredAt });
-    const id = `note:${ts}`;
-    markPortal(id);
-    res.json({ ok: true, id, ...summarizeResult(result) });
-  } catch (err) {
-    res.status(err.status || 500).json({ error: err.message });
-  }
-});
+app.post('/api/log/note', (req, res) => handleLogged(req, res, async () => {
+  const { text } = req.body;
+  if (!text || !text.trim()) throw Object.assign(new Error('Enter note text.'), { status: 400 });
+  const occurredAt = parseWhen(req);
+  const a = await ensureApi();
+  const { ts, result } = await a.insertNote({ uid: accountUserId, text: text.trim(), when: occurredAt });
+  const id = `note:${ts}`;
+  markPortal(id);
+  return { ok: true, id, ...summarizeResult(result) };
+}));
 
 // :id is "type:timestamp", e.g. "food:1797520307387" — see GET /api/history, which is what
 // generates these ids from the real, live account data (no local store to look them up in).
@@ -427,6 +538,36 @@ app.delete('/api/history/:id', async (req, res) => {
       return res.status(400).json({ error: `Deleting a ${type} entry isn't supported — that endpoint's shape hasn't been confirmed yet.` });
     }
     res.json({ ok: true });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+// Edit, for symptoms only: FoodMarble has no real update for these, so this deletes the old
+// entry and inserts a new one in its place, using the collision-safe id generator. This is NOT
+// atomic against FoodMarble -- if the insert fails after the delete succeeds, the old entry is
+// gone and the response says so explicitly; it is not silently lost.
+app.put('/api/history/:id', async (req, res) => {
+  try {
+    const [type, tsStr] = req.params.id.split(':');
+    const oldTs = Number(tsStr);
+    if (type !== 'symptom' || !Number.isFinite(oldTs)) {
+      return res.status(400).json({ error: 'Only symptom entries can be edited this way (delete+reinsert); other types are unsupported.' });
+    }
+    const { labelId, score } = req.body;
+    const occurredAt = parseWhen(req);
+    const a = await ensureApi();
+    await a.deleteSymptomEntry({ createdOn: oldTs });
+    try {
+      const { ts, result } = await a.insertSymptomEntry({ uid: accountUserId, labelId: Number(labelId), score: Number(score), occurredAt });
+      const id = `symptom:${ts}`;
+      markPortal(id);
+      res.json({ ok: true, id, replacedId: req.params.id, ...summarizeResult(result) });
+    } catch (insertErr) {
+      res.status(502).json({
+        error: `The old entry (${req.params.id}) was deleted, but the replacement insert failed: ${insertErr.message}. It needs to be re-logged manually.`,
+      });
+    }
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }
