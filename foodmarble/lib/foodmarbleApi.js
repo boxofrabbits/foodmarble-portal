@@ -112,12 +112,14 @@ export class FoodMarbleApi {
   // occurredAt: ms epoch for when this was actually eaten — defaults to now.
   // rowId (created_on/logged_on) is always a fresh unique id, independent of occurredAt, so
   // two entries backdated to the same minute never collide.
-  async insertFoodLog({ uid, fid, amount, label, occurredAt }) {
+  // points/personalisedPoints: optional, if a known real value is ever available (FoodMarble
+  // does not compute these -- whatever is sent here is stored permanently, verbatim).
+  async insertFoodLog({ uid, fid, amount, label, occurredAt, points, personalisedPoints }) {
     const rowId = nextTs();
     const consumedOn = occurredAt || rowId;
     const meal = {
       uid, meal_created_on: rowId, label, sub_label: label,
-      category_created_on: null, points: 0, personalised_points: 0,
+      category_created_on: null, points: points || 0, personalised_points: personalisedPoints ?? points ?? 0,
       hidden: false, uploaded: false, parent_meal_created_on: null,
     };
     const content = {
@@ -147,12 +149,14 @@ export class FoodMarbleApi {
   // its own custom_foods[] row first (own id, "CUSTOM_FOOD" type, fid:0 placeholder), then
   // references it the same way a real item is referenced -- the app does this across several
   // separate calls as the user adds each ingredient one at a time; this sends it all in one.
-  async insertMealLog({ uid, label, items, occurredAt }) {
+  // points/personalisedPoints: optional, if a known real value is ever available (FoodMarble
+  // does not compute these -- whatever is sent here is stored permanently, verbatim).
+  async insertMealLog({ uid, label, items, occurredAt, points, personalisedPoints }) {
     const rowId = nextTs();
     const consumedOn = occurredAt || rowId;
     const meal = {
       uid, meal_created_on: rowId, label, sub_label: label,
-      category_created_on: null, points: 0, personalised_points: 0,
+      category_created_on: null, points: points || 0, personalised_points: personalisedPoints ?? points ?? 0,
       hidden: false, uploaded: false, parent_meal_created_on: null,
     };
     const customFoods = [];

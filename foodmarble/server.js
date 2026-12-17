@@ -449,11 +449,17 @@ app.get('/api/external/:externalId', (req, res) => {
   res.json(rec);
 });
 
+// points/personalisedPoints: optional. FoodMarble does not compute these -- whatever is sent
+// (or 0, if omitted) is stored permanently, verbatim.
 app.post('/api/log/food', (req, res) => handleLogged(req, res, async () => {
-  const { fid, name, amount } = req.body;
+  const { fid, name, amount, points, personalisedPoints } = req.body;
   const occurredAt = parseWhen(req);
   const a = await ensureApi();
-  const { ts, result } = await a.insertFoodLog({ uid: accountUserId, fid: Number(fid), amount: Number(amount), label: name, occurredAt });
+  const { ts, result } = await a.insertFoodLog({
+    uid: accountUserId, fid: Number(fid), amount: Number(amount), label: name, occurredAt,
+    points: points !== undefined ? Number(points) : undefined,
+    personalisedPoints: personalisedPoints !== undefined ? Number(personalisedPoints) : undefined,
+  });
   const id = `food:${ts}`;
   markPortal(id);
   return { ok: true, id, ...summarizeResult(result) };
@@ -475,9 +481,14 @@ app.post('/api/log/meal', (req, res) => handleLogged(req, res, async () => {
     if (it.customName && it.customName.trim()) return { customName: it.customName.trim(), amount: Number(it.amount) };
     throw Object.assign(new Error('Each item needs either fid (a real food) or customName (a custom ingredient).'), { status: 400 });
   });
+  const { points, personalisedPoints } = req.body;
   const occurredAt = parseWhen(req);
   const a = await ensureApi();
-  const { ts, result } = await a.insertMealLog({ uid: accountUserId, label: name.trim(), occurredAt, items: normalized });
+  const { ts, result } = await a.insertMealLog({
+    uid: accountUserId, label: name.trim(), occurredAt, items: normalized,
+    points: points !== undefined ? Number(points) : undefined,
+    personalisedPoints: personalisedPoints !== undefined ? Number(personalisedPoints) : undefined,
+  });
   const id = `food:${ts}`;
   markPortal(id);
   return { ok: true, id, ...summarizeResult(result) };
