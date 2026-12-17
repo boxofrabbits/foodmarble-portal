@@ -52,6 +52,33 @@ export class FoodMarbleApi {
     return post('get_stool_tags.php', this._creds());
   }
 
+  // Confirmed real: the mobile app only calls these on a full login (so everyday app usage
+  // never shows this traffic), but they're plain stateless reads, callable any time, and
+  // return full account history — no pagination, no date filtering.
+  async getAllMealData() {
+    return post('get_all_meal_data.php', this._creds());
+  }
+
+  async getAllTestData() {
+    return post('get_all_test_data.php', this._creds());
+  }
+
+  async getSymptomEntries() {
+    return post('get_symptom_entries.php', this._creds());
+  }
+
+  async getSleepScores() {
+    return post('get_sleep_scores.php', this._creds());
+  }
+
+  async getStressScores() {
+    return post('get_stress_scores.php', this._creds());
+  }
+
+  async getNotes() {
+    return post('get_notes.php', this._creds());
+  }
+
   // uid: the account's internal numeric id (from signup/login response).
   // occurredAt: ms epoch for when this was actually eaten — defaults to now.
   async insertFoodLog({ uid, fid, amount, label, occurredAt }) {

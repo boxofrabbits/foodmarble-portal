@@ -225,7 +225,7 @@ $('#stress-submit').addEventListener('click', async () => {
 });
 
 // ---------- history ----------
-const TYPE_ICON = { food: '🍽️', symptom: '😣', sleep: '😴', stress: '😰' };
+const TYPE_ICON = { food: '🍽️', symptom: '😣', sleep: '😴', stress: '😰', test: '💨', note: '📝' };
 
 function dayLabel(ts) {
   const d = new Date(ts);
@@ -260,7 +260,7 @@ async function loadHistory() {
 
 function renderEntry(e) {
   const time = new Date(e.occurredAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-  const deletable = Boolean(e.apiRef);
+  const deletable = Boolean(e.deletable);
   return `
     <div class="history-entry">
       <div class="history-icon">${TYPE_ICON[e.type] || '•'}</div>

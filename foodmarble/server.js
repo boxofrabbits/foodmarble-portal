@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FoodMarbleApi } from './lib/foodmarbleApi.js';
-import { Db } from './lib/db.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -22,7 +21,6 @@ function loadOptions() {
 }
 
 const options = loadOptions();
-const db = new Db(path.join(DATA_DIR, 'db.json'));
 const stateFile = path.join(DATA_DIR, 'state.json');
 function loadState() {
   try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { return {}; }
@@ -34,6 +32,7 @@ function saveState(state) {
 
 const FOODS = JSON.parse(fs.readFileSync(path.join(__dirname, 'lib', 'foods.json'), 'utf8'));
 const SYMPTOMS = JSON.parse(fs.readFileSync(path.join(__dirname, 'lib', 'symptoms.json'), 'utf8'));
+const SYMPTOM_NAME_BY_ID = new Map(SYMPTOMS.map((s) => [s.id, s.name]));
 
 let api = null;
 let accountUserId = options.account_user_id || loadState().accountUserId || null;
@@ -79,9 +78,82 @@ app.get('/api/symptoms', (req, res) => {
   res.json(SYMPTOMS);
 });
 
-app.get('/api/history', (req, res) => {
-  const days = req.query.days ? Number(req.query.days) : undefined;
-  res.json(db.listEntries({ days }));
+// Real account history, pulled live from FoodMarble on every request — confirmed real reads,
+// not a local shadow copy. See API_NOTES.md "v4" for how this was discovered and confirmed.
+app.get('/api/history', async (req, res) => {
+  try {
+    const days = req.query.days ? Number(req.query.days) : undefined;
+    const cutoff = days ? Date.now() - days * 86400000 : null;
+    const a = await ensureApi();
+
+    const [mealData, testData, symptomEntries, sleepScores, stressScores, notes] = await Promise.all([
+      a.getAllMealData(), a.getAllTestData(), a.getSymptomEntries(),
+      a.getSleepScores(), a.getStressScores(), a.getNotes(),
+    ]);
+
+    const mealByCreatedOn = new Map((mealData.meals || []).map((m) => [m.meal_created_on, m]));
+    const entries = [];
+
+    for (const log of mealData.meal_logs || []) {
+      const meal = mealByCreatedOn.get(log.meal_created_on);
+      entries.push({
+        id: `food:${log.logged_on}`,
+        type: 'food',
+        label: meal ? meal.label : '(meal definition not found)',
+        detail: meal && meal.points ? `${meal.points} points` : null,
+        occurredAt: log.consumed_on,
+        deletable: true,
+      });
+    }
+
+    for (const t of testData.tests || []) {
+      entries.push({
+        id: `test:${t.test_created_on}`,
+        type: 'test',
+        label: 'Breath test',
+        detail: `H2: ${t.h2_ppm != null ? Number(t.h2_ppm).toFixed(1) : '?'} ppm · CH4: ${t.ch4_ppm != null ? Number(t.ch4_ppm).toFixed(1) : '?'} ppm`,
+        occurredAt: t.test_created_on,
+        deletable: false,
+      });
+    }
+
+    for (const s of symptomEntries || []) {
+      entries.push({
+        id: `symptom:${s.created_on}`,
+        type: 'symptom',
+        label: SYMPTOM_NAME_BY_ID.get(s.symptom_label_created_on) || 'Unknown symptom',
+        detail: `severity ${s.symptom_score}`,
+        occurredAt: s.pertains_to,
+        deletable: true,
+      });
+    }
+
+    for (const s of sleepScores || []) {
+      entries.push({
+        id: `sleep:${s.created_on}`, type: 'sleep', label: 'Sleep score',
+        detail: String(s.sleep_score), occurredAt: s.pertains_to, deletable: false,
+      });
+    }
+
+    for (const s of stressScores || []) {
+      entries.push({
+        id: `stress:${s.created_on}`, type: 'stress', label: 'Stress score',
+        detail: String(s.stress_score), occurredAt: s.pertains_to, deletable: false,
+      });
+    }
+
+    for (const n of notes || []) {
+      entries.push({
+        id: `note:${n.created_on}`, type: 'note', label: n.text,
+        detail: null, occurredAt: n.pertains_to, deletable: false,
+      });
+    }
+
+    entries.sort((a, b) => b.occurredAt - a.occurredAt);
+    res.json(cutoff ? entries.filter((e) => e.occurredAt >= cutoff) : entries);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
 });
 
 // req.body.when: a datetime-local string ("2026-12-17T08:30") from the browser, in the
@@ -98,14 +170,7 @@ app.post('/api/log/food', async (req, res) => {
     const occurredAt = parseWhen(req);
     const a = await ensureApi();
     const { ts } = await a.insertFoodLog({ uid: accountUserId, fid: Number(fid), amount: Number(amount), label: name, occurredAt });
-    const entry = db.addEntry({
-      type: 'food',
-      label: name,
-      detail: `${amount} serving(s)`,
-      apiRef: { loggedOn: ts, uid: accountUserId },
-      occurredAt: ts,
-    });
-    res.json(entry);
+    res.json({ ok: true, id: `food:${ts}` });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }
@@ -120,14 +185,7 @@ app.post('/api/log/custom-food', async (req, res) => {
     const occurredAt = parseWhen(req);
     const a = await ensureApi();
     const { ts } = await a.insertCustomFoodLog({ uid: accountUserId, label: name.trim(), occurredAt });
-    const entry = db.addEntry({
-      type: 'food',
-      label: name.trim(),
-      detail: 'custom entry, no nutrition data',
-      apiRef: { loggedOn: ts, uid: accountUserId },
-      occurredAt: ts,
-    });
-    res.json(entry);
+    res.json({ ok: true, id: `food:${ts}` });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }
@@ -135,18 +193,11 @@ app.post('/api/log/custom-food', async (req, res) => {
 
 app.post('/api/log/symptom', async (req, res) => {
   try {
-    const { labelId, labelName, score } = req.body;
+    const { labelId, score } = req.body;
     const occurredAt = parseWhen(req);
     const a = await ensureApi();
     const { ts } = await a.insertSymptomEntry({ uid: accountUserId, labelId: Number(labelId), score: Number(score), occurredAt });
-    const entry = db.addEntry({
-      type: 'symptom',
-      label: labelName,
-      detail: `severity ${score}`,
-      apiRef: { createdOn: ts },
-      occurredAt: ts,
-    });
-    res.json(entry);
+    res.json({ ok: true, id: `symptom:${ts}` });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }
@@ -157,9 +208,8 @@ app.post('/api/log/sleep', async (req, res) => {
     const { score } = req.body;
     const occurredAt = parseWhen(req);
     const a = await ensureApi();
-    await a.insertSleepScore({ score: Number(score), pertainsTo: occurredAt });
-    const entry = db.addEntry({ type: 'sleep', label: 'Sleep score', detail: String(score), apiRef: null, occurredAt });
-    res.json(entry);
+    const { ts } = await a.insertSleepScore({ score: Number(score), pertainsTo: occurredAt });
+    res.json({ ok: true, id: `sleep:${ts}` });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }
@@ -170,30 +220,28 @@ app.post('/api/log/stress', async (req, res) => {
     const { score } = req.body;
     const occurredAt = parseWhen(req);
     const a = await ensureApi();
-    await a.insertStressScore({ score: Number(score), pertainsTo: occurredAt });
-    const entry = db.addEntry({ type: 'stress', label: 'Stress score', detail: String(score), apiRef: null, occurredAt });
-    res.json(entry);
+    const { ts } = await a.insertStressScore({ score: Number(score), pertainsTo: occurredAt });
+    res.json({ ok: true, id: `stress:${ts}` });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }
 });
 
+// :id is "type:timestamp", e.g. "food:1797520307387" — see GET /api/history, which is what
+// generates these ids from the real, live account data (no local store to look them up in).
 app.delete('/api/history/:id', async (req, res) => {
   try {
-    const entry = db.getEntry(req.params.id);
-    if (!entry) return res.status(404).json({ error: 'Not found' });
-    if (!entry.apiRef) {
-      return res.status(400).json({ error: `Deleting a ${entry.type} entry isn't supported yet — that endpoint's shape hasn't been confirmed.` });
-    }
+    const [type, tsStr] = req.params.id.split(':');
+    const ts = Number(tsStr);
+    if (!type || !Number.isFinite(ts)) return res.status(400).json({ error: 'Bad entry id.' });
     const a = await ensureApi();
-    if (entry.type === 'food') {
-      await a.deleteMealLog({ uid: entry.apiRef.uid, loggedOn: entry.apiRef.loggedOn });
-    } else if (entry.type === 'symptom') {
-      await a.deleteSymptomEntry({ createdOn: entry.apiRef.createdOn });
+    if (type === 'food') {
+      await a.deleteMealLog({ uid: accountUserId, loggedOn: ts });
+    } else if (type === 'symptom') {
+      await a.deleteSymptomEntry({ createdOn: ts });
     } else {
-      return res.status(400).json({ error: `Deleting a ${entry.type} entry isn't supported.` });
+      return res.status(400).json({ error: `Deleting a ${type} entry isn't supported — that endpoint's shape hasn't been confirmed yet.` });
     }
-    db.removeEntry(req.params.id);
     res.json({ ok: true });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
