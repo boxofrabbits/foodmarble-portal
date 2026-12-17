@@ -1,0 +1,13 @@
+{
+  "name": "foodmarble-portal",
+  "version": "1.0.0",
+  "description": "A friendly standalone interface for a FoodMarble account.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  }
+}

@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FoodMarble</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon">🫃</span>
+        <span class="brand-name">FoodMarble</span>
+      </div>
+      <nav class="tabs">
+        <button class="tab-btn active" data-tab="log">Log</button>
+        <button class="tab-btn" data-tab="history">History</button>
+      </nav>
+    </header>
+
+    <main id="main">
+      <div id="setup-banner" class="banner hidden">
+        <strong>Not set up yet.</strong>
+        Open this app's <em>Configuration</em> tab in Home Assistant (Settings → Apps →
+        FoodMarble Portal) and enter your FoodMarble email &amp; password, then restart it.
+      </div>
+
+      <!-- LOG TAB -->
+      <section id="tab-log" class="tab-panel">
+
+        <div class="card">
+          <h2>🍽️ Log food</h2>
+          <div class="field">
+            <input id="food-search" type="text" placeholder="Search foods… (e.g. apple, chicken)" autocomplete="off">
+            <div id="food-results" class="results hidden"></div>
+          </div>
+          <div id="food-selected" class="selected-chip hidden">
+            <span id="food-selected-name"></span>
+            <button id="food-clear" class="chip-x" aria-label="Clear">×</button>
+          </div>
+          <div class="field stepper-row">
+            <label for="food-amount">Amount</label>
+            <div class="stepper">
+              <button class="step-btn" data-step="food" data-dir="-1">−</button>
+              <span id="food-amount-val">1</span> serving(s)
+              <button class="step-btn" data-step="food" data-dir="1">+</button>
+            </div>
+          </div>
+          <button id="food-submit" class="btn primary" disabled>Log it</button>
+        </div>
+
+        <div class="card">
+          <h2>😣 Log symptom</h2>
+          <div id="symptom-chips" class="chip-grid"></div>
+          <div class="field">
+            <label>Severity <span id="symptom-score-val">3.0</span>/10</label>
+            <input id="symptom-score" type="range" min="0" max="10" step="0.5" value="3">
+          </div>
+          <button id="symptom-submit" class="btn primary" disabled>Log it</button>
+        </div>
+
+        <div class="card-row">
+          <div class="card half">
+            <h2>😴 Sleep</h2>
+            <div class="field">
+              <label>Score <span id="sleep-score-val">5.0</span>/10</label>
+              <input id="sleep-score" type="range" min="0" max="10" step="0.5" value="5">
+            </div>
+            <button id="sleep-submit" class="btn secondary">Log sleep</button>
+          </div>
+          <div class="card half">
+            <h2>😰 Stress</h2>
+            <div class="field">
+              <label>Score <span id="stress-score-val">5.0</span>/10</label>
+              <input id="stress-score" type="range" min="0" max="10" step="0.5" value="5">
+            </div>
+            <button id="stress-submit" class="btn secondary">Log stress</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- HISTORY TAB -->
+      <section id="tab-history" class="tab-panel hidden">
+        <div id="history-list"></div>
+        <p id="history-empty" class="empty hidden">Nothing logged yet — anything you add in the
+          Log tab shows up here, grouped by day.</p>
+        <p class="hint">This only shows what's been logged through this app — FoodMarble's
+          server doesn't let us read back your full account history.</p>
+      </section>
+    </main>
+
+    <div id="toast" class="toast hidden"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
