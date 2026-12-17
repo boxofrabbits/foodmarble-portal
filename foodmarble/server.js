@@ -48,6 +48,27 @@ function markPortal(id) {
   fs.writeFileSync(portalIdsFile, JSON.stringify([...portalIds]));
 }
 
+// One-time migration: entries this add-on logged before v0.4.0 (the real-history rebuild) were
+// tracked in a local JSON store (lib/db.js, since removed) instead of portalIds, so they show
+// up as source:"app" even though the Portal wrote them. If that legacy file is still on disk,
+// backfill the ids it can account for (food/symptom only -- the old schema never stored a
+// usable row-id for sleep/stress). Idempotent: safe to run on every boot.
+(function migrateLegacyDb() {
+  const legacyFile = path.join(DATA_DIR, 'db.json');
+  let legacy;
+  try { legacy = JSON.parse(fs.readFileSync(legacyFile, 'utf8')); } catch { return; }
+  const entries = Array.isArray(legacy) ? legacy : Array.isArray(legacy?.entries) ? legacy.entries : null;
+  if (!entries) return;
+  let added = 0;
+  for (const e of entries) {
+    let id = null;
+    if (e.type === 'food' && e.apiRef?.loggedOn) id = `food:${e.apiRef.loggedOn}`;
+    else if (e.type === 'symptom' && e.apiRef?.createdOn) id = `symptom:${e.apiRef.createdOn}`;
+    if (id && !portalIds.has(id)) { markPortal(id); added++; }
+  }
+  if (added) console.log(`[foodmarble-portal] backfilled ${added} pre-v0.4.0 entry id(s) from legacy db.json`);
+})();
+
 // Client-supplied idempotency key, e.g. for safely retrying a timed-out call without
 // double-logging. Keyed on the caller's own externalId, never FoodMarble's row id.
 const externalIdsFile = path.join(DATA_DIR, 'external_ids.json');
@@ -148,6 +169,28 @@ app.get('/api/foods', (req, res) => {
 
 app.get('/api/symptoms', (req, res) => {
   res.json(SYMPTOMS);
+});
+
+// Hides (default) or re-shows a symptom label -- a soft hide, not a delete: the label and any
+// past entries logged against it are untouched, it just stops being offered as an option. Body:
+// {hidden?: boolean (default true)}. Looks the label up live first since the real update call
+// needs its exact current name/commonSymptom flag, not just its id.
+app.post('/api/symptoms/:labelId/hide', async (req, res) => {
+  try {
+    const labelId = Number(req.params.labelId);
+    const hidden = req.body.hidden === undefined ? true : Boolean(req.body.hidden);
+    const a = await ensureApi();
+    const all = await a.getSymptoms();
+    const found = all.find((s) => s.symptom_created_on === labelId);
+    if (!found) return res.status(404).json({ error: 'No symptom label with that id.' });
+    const result = await a.updateSymptomLabel({
+      uid: accountUserId, symptomCreatedOn: labelId, label: found.label, hidden,
+      commonSymptom: found.common_symptom,
+    });
+    res.json({ ok: true, hidden, updated: result['total updates'], message: result.message });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
 });
 
 // FoodMarble's medication catalog is global (always uid:0, hidden:true in practice) and

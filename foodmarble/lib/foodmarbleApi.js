@@ -258,6 +258,18 @@ export class FoodMarbleApi {
     });
   }
 
+  // Hides (or re-shows) a symptom label -- confirmed real, and confirmed a SINGLE-row array is
+  // enough (the real app sometimes sends its whole ~36-label catalog, sometimes just one
+  // changed row -- both produce a successful update, so the minimal form is used here). This
+  // doesn't delete anything: the label and its past entries stay, it just stops being offered
+  // as an option. commonSymptom is only sent for a stock label -- confirmed real custom-label
+  // hides never include that field at all.
+  async updateSymptomLabel({ uid, symptomCreatedOn, label, hidden, commonSymptom }) {
+    const row = { uid, symptom_created_on: symptomCreatedOn, label, hidden: hidden ? 1 : 0 };
+    if (commonSymptom !== undefined) row.common_symptom = commonSymptom;
+    return post('update_symptoms.php', { ...this._creds(), post_data: [row] });
+  }
+
   // medCreatedOn: the catalog medication's id (from getAllMedData().medications).
   async insertMedEntry({ uid, medCreatedOn, dose, unitsId, occurredAt }) {
     const rowId = nextTs();
