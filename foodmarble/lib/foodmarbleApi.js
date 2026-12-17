@@ -79,6 +79,11 @@ export class FoodMarbleApi {
     return post('get_notes.php', this._creds());
   }
 
+  // Includes custom symptoms the account has created, not just the stock ones.
+  async getSymptoms() {
+    return post('get_symptoms.php', this._creds());
+  }
+
   // uid: the account's internal numeric id (from signup/login response).
   // occurredAt: ms epoch for when this was actually eaten — defaults to now.
   async insertFoodLog({ uid, fid, amount, label, occurredAt }) {

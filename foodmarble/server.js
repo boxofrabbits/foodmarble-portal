@@ -86,16 +86,25 @@ app.get('/api/history', async (req, res) => {
     const cutoff = days ? Date.now() - days * 86400000 : null;
     const a = await ensureApi();
 
-    const [mealData, testData, symptomEntries, sleepScores, stressScores, notes] = await Promise.all([
+    const [mealData, testData, symptomEntries, sleepScores, stressScores, notes, liveSymptoms] = await Promise.all([
       a.getAllMealData(), a.getAllTestData(), a.getSymptomEntries(),
       a.getSleepScores(), a.getStressScores(), a.getNotes(),
+      a.getSymptoms().catch(() => null), // best-effort: falls back to the bundled list below
     ]);
+
+    // Prefer live symptom definitions (includes any custom ones the account has created);
+    // fall back to the bundled static list only if that call failed.
+    const symptomNameById = liveSymptoms
+      ? new Map(liveSymptoms.map((s) => [s.symptom_created_on, s.label]))
+      : SYMPTOM_NAME_BY_ID;
 
     const mealByCreatedOn = new Map((mealData.meals || []).map((m) => [m.meal_created_on, m]));
     const entries = [];
 
     for (const log of mealData.meal_logs || []) {
-      const meal = mealByCreatedOn.get(log.meal_created_on);
+      // meal_logs rows have no meal_created_on field at all — the real link is
+      // log.created_on === meal.meal_created_on (both set to the same ts on insert).
+      const meal = mealByCreatedOn.get(log.created_on);
       entries.push({
         id: `food:${log.logged_on}`,
         type: 'food',
@@ -121,7 +130,7 @@ app.get('/api/history', async (req, res) => {
       entries.push({
         id: `symptom:${s.created_on}`,
         type: 'symptom',
-        label: SYMPTOM_NAME_BY_ID.get(s.symptom_label_created_on) || 'Unknown symptom',
+        label: symptomNameById.get(s.symptom_label_created_on) || 'Unknown symptom',
         detail: `severity ${s.symptom_score}`,
         occurredAt: s.pertains_to,
         deletable: true,
