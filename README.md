@@ -34,10 +34,16 @@ shapes are documented separately in the originating project's `API_NOTES.md`.
 - **Edit**: symptom entries (delete + re-insert under one call) and period entries (a genuine
   in-place update). A custom symptom label can also be hidden (not deleted — FoodMarble has no
   real delete for labels, only hide).
-- Units (grams, ounces, millilitres, fluid ounces, servings) are supported and decoded for food
-  amounts; points/FODMAP scoring is **not** computed by this add-on (FoodMarble computes it
-  client-side in the real app, from an undecoded nutrition formula) — it can be passed through
-  explicitly if a real value is ever available, otherwise it's stored as 0.
+- **Units**: grams, ounces, millilitres, fluid ounces and servings are all decoded and
+  selectable for food amounts.
+- **Raw FODMAP data**: fructose, lactose, sorbitol, mannitol, inulin, FOS and GOS are decoded
+  (grams per 100g) for every food in the database, confirmed against the real app's own FODMAP
+  breakdown screen. The Log tab's meal builder shows a live running total as you add
+  ingredients; `GET /api/foods` and the log endpoints expose it directly too. FoodMarble's own
+  `points`/`personalised_points` integer score is **not** reproduced (confirmed it isn't a
+  direct function of FODMAP content, likely folds in other undecoded nutrition fields, and
+  `personalised_points` depends on the account's own sensitivity profile regardless) — it can
+  be passed through explicitly if a real value is ever available, otherwise it's stored as 0.
 
 ## For another agent/integration
 
