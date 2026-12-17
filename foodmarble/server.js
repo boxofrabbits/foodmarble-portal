@@ -551,12 +551,24 @@ app.put('/api/history/:id', async (req, res) => {
   try {
     const [type, tsStr] = req.params.id.split(':');
     const oldTs = Number(tsStr);
-    if (type !== 'symptom' || !Number.isFinite(oldTs)) {
-      return res.status(400).json({ error: 'Only symptom entries can be edited this way (delete+reinsert); other types are unsupported.' });
+    if (!Number.isFinite(oldTs)) return res.status(400).json({ error: 'Bad entry id.' });
+    const a = await ensureApi();
+
+    // Period logs have a real in-place update endpoint (confirmed) -- no delete+reinsert needed.
+    if (type === 'period') {
+      const { duration } = req.body;
+      const occurredAt = parseWhen(req);
+      const result = await a.updatePeriodLog({
+        uid: accountUserId, createdOnKey: oldTs, duration: Number(duration), pertainsTo: occurredAt,
+      });
+      return res.json({ ok: true, id: req.params.id, updated: result['total updates'], message: result.message });
+    }
+
+    if (type !== 'symptom') {
+      return res.status(400).json({ error: 'Only symptom and period entries can be edited; other types are unsupported.' });
     }
     const { labelId, score } = req.body;
     const occurredAt = parseWhen(req);
-    const a = await ensureApi();
     await a.deleteSymptomEntry({ createdOn: oldTs });
     try {
       const { ts, result } = await a.insertSymptomEntry({ uid: accountUserId, labelId: Number(labelId), score: Number(score), occurredAt });

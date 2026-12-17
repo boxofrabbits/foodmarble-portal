@@ -242,6 +242,15 @@ export class FoodMarbleApi {
     return { ts: rowId, result };
   }
 
+  // Confirmed real in-place update (unlike symptoms, which have none) -- the row key field is
+  // named created_on_key here, not created_on like every insert endpoint.
+  async updatePeriodLog({ uid, createdOnKey, duration, pertainsTo }) {
+    return post('update_period_logs.php', {
+      ...this._creds(),
+      post_data: [{ created_on_key: createdOnKey, duration, pertains_to: pertainsTo, uid }],
+    });
+  }
+
   // medCreatedOn: the catalog medication's id (from getAllMedData().medications).
   async insertMedEntry({ uid, medCreatedOn, dose, unitsId, occurredAt }) {
     const rowId = nextTs();
