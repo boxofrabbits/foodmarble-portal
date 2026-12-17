@@ -214,6 +214,13 @@ export class FoodMarbleApi {
     });
   }
 
+  async deleteTest({ uid, testCreatedOn }) {
+    return post('delete_test.php', {
+      ...this._creds(),
+      post_data: { test_created_on: testCreatedOn, uid },
+    });
+  }
+
   async insertSleepScore({ score, pertainsTo }) {
     const rowId = nextTs();
     const result = await post('insert_sleep_scores.php', {

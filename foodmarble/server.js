@@ -240,7 +240,7 @@ async function buildHistoryEntries(a) {
       label: 'Breath test',
       detail: `H2: ${t.h2_ppm != null ? Number(t.h2_ppm).toFixed(1) : '?'} ppm · CH4: ${t.ch4_ppm != null ? Number(t.ch4_ppm).toFixed(1) : '?'} ppm`,
       occurredAt: t.test_created_on,
-      deletable: false,
+      deletable: true,
       challengeCreatedOn: t.challenge_created_on,
       title: t.title || null,
       description: t.description || null,
@@ -534,6 +534,8 @@ app.delete('/api/history/:id', async (req, res) => {
       await a.deleteMealLog({ uid: accountUserId, loggedOn: ts });
     } else if (type === 'symptom') {
       await a.deleteSymptomEntry({ createdOn: ts });
+    } else if (type === 'test') {
+      await a.deleteTest({ uid: accountUserId, testCreatedOn: ts });
     } else {
       return res.status(400).json({ error: `Deleting a ${type} entry isn't supported — that endpoint's shape hasn't been confirmed yet.` });
     }
