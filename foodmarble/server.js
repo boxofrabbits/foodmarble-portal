@@ -459,25 +459,25 @@ app.post('/api/log/food', (req, res) => handleLogged(req, res, async () => {
   return { ok: true, id, ...summarizeResult(result) };
 }));
 
-// Multi-item real-food meal: {name, when?, items: [{fid, amount}, ...]}. All items must come
-// from the food database (get_foods.php / GET /api/foods) -- no confirmed shape yet for mixing
-// a custom (non-database) ingredient into a multi-item meal; use /api/log/custom-food for a
-// fully custom, label-only entry instead.
+// Multi-item meal: {name, when?, items: [...]}. Each item is either {fid, amount} (a real
+// food-database item, from GET /api/foods) or {customName, amount} (a custom ingredient not in
+// the database) -- both can be mixed in the same meal. Confirmed real: FoodMarble defines a
+// custom ingredient as its own row first, then references it like a real item.
 app.post('/api/log/meal', (req, res) => handleLogged(req, res, async () => {
   const { name, items } = req.body;
   if (!name || !name.trim()) throw Object.assign(new Error('Enter a meal name.'), { status: 400 });
   if (!Array.isArray(items) || !items.length) throw Object.assign(new Error('items must be a non-empty array.'), { status: 400 });
-  for (const it of items) {
-    if (!Number.isFinite(Number(it.fid)) || !Number.isFinite(Number(it.amount))) {
-      throw Object.assign(new Error('Each item needs a numeric fid and amount — a custom (non-fid) item inside a multi-item meal is not supported yet.'), { status: 400 });
+  const normalized = items.map((it) => {
+    if (!Number.isFinite(Number(it.amount))) {
+      throw Object.assign(new Error('Each item needs a numeric amount.'), { status: 400 });
     }
-  }
+    if (it.fid !== undefined) return { fid: Number(it.fid), amount: Number(it.amount) };
+    if (it.customName && it.customName.trim()) return { customName: it.customName.trim(), amount: Number(it.amount) };
+    throw Object.assign(new Error('Each item needs either fid (a real food) or customName (a custom ingredient).'), { status: 400 });
+  });
   const occurredAt = parseWhen(req);
   const a = await ensureApi();
-  const { ts, result } = await a.insertMealLog({
-    uid: accountUserId, label: name.trim(), occurredAt,
-    items: items.map((it) => ({ fid: Number(it.fid), amount: Number(it.amount) })),
-  });
+  const { ts, result } = await a.insertMealLog({ uid: accountUserId, label: name.trim(), occurredAt, items: normalized });
   const id = `food:${ts}`;
   markPortal(id);
   return { ok: true, id, ...summarizeResult(result) };

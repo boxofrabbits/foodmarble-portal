@@ -136,11 +136,14 @@ export class FoodMarbleApi {
     return { ts: rowId, result };
   }
 
-  // Multi-item real-food meal: items is [{fid, amount}, ...] -- all from the food database.
-  // FoodMarble computes points/FODMAP server-side from these (confirmed: a meal sent with
-  // points:0 came back from get_all_meal_data.php with its real computed points value).
-  // No confirmed shape for a custom (non-database) ingredient mixed into a multi-item meal --
-  // that stays a separate, label-only entry via insertCustomFoodLog.
+  // Multi-item meal: items is [{fid, amount}, ...] for real food-database items, and/or
+  // [{customName, amount}, ...] for a custom (non-database) ingredient -- both can be mixed in
+  // the same meal. FoodMarble computes points/FODMAP server-side from the real items (confirmed:
+  // a meal sent with points:0 came back from get_all_meal_data.php with its real computed
+  // value). The custom-ingredient shape is confirmed from a real capture: the app defines it as
+  // its own custom_foods[] row first (own id, "CUSTOM_FOOD" type, fid:0 placeholder), then
+  // references it the same way a real item is referenced -- the app does this across several
+  // separate calls as the user adds each ingredient one at a time; this sends it all in one.
   async insertMealLog({ uid, label, items, occurredAt }) {
     const rowId = nextTs();
     const consumedOn = occurredAt || rowId;
@@ -149,18 +152,32 @@ export class FoodMarbleApi {
       category_created_on: null, points: 0, personalised_points: 0,
       hidden: false, uploaded: false, parent_meal_created_on: null,
     };
-    const contents = items.map(({ fid, amount }) => ({
-      uid, meal_created_on: rowId, custom_food_created_on: 0,
-      fid, amount, units_id: 2, type: 'BUILT_IN_FOOD', id: fid,
-    }));
+    const customFoods = [];
+    const contents = items.map((item) => {
+      if (item.fid !== undefined) {
+        return {
+          uid, meal_created_on: rowId, custom_food_created_on: 0,
+          fid: item.fid, amount: item.amount, units_id: 2, type: 'BUILT_IN_FOOD', id: item.fid,
+        };
+      }
+      const customId = nextTs();
+      customFoods.push({
+        custom_food_created_on: customId, label: item.customName, sub_label: null,
+        default_quantity: item.amount, default_units_id: 2, uploaded: false, hidden: false,
+      });
+      return {
+        uid, meal_created_on: rowId, custom_food_created_on: customId,
+        fid: 0, amount: item.amount, units_id: 2, type: 'CUSTOM_FOOD', id: customId,
+      };
+    });
     const log = { consumed_on: consumedOn, created_on: rowId, logged_on: rowId, uid, uploaded: false };
     const result = await post('insert_all_meal_data.php', {
       ...this._creds(),
       meals: [meal],
       meal_contents: contents,
       meal_logs: [log],
+      custom_foods: customFoods,
       combo_logs: [],
-      custom_foods: [],
     });
     return { ts: rowId, result };
   }
