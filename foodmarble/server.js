@@ -64,6 +64,7 @@ function markPortal(id) {
     let id = null;
     if (e.type === 'food' && e.apiRef?.loggedOn) id = `food:${e.apiRef.loggedOn}`;
     else if (e.type === 'symptom' && e.apiRef?.createdOn) id = `symptom:${e.apiRef.createdOn}`;
+    console.log(`[foodmarble-portal] legacy entry: type=${e.type} candidateId=${id} occurredAt=${e.occurredAt} apiRef=${JSON.stringify(e.apiRef)}`);
     if (id && !portalIds.has(id)) { markPortal(id); added++; }
   }
   if (added) console.log(`[foodmarble-portal] backfilled ${added} pre-v0.4.0 entry id(s) from legacy db.json`);
