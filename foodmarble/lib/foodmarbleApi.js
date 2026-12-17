@@ -53,8 +53,9 @@ export class FoodMarbleApi {
   }
 
   // uid: the account's internal numeric id (from signup/login response).
-  async insertFoodLog({ uid, fid, amount, label }) {
-    const ts = Date.now();
+  // occurredAt: ms epoch for when this was actually eaten — defaults to now.
+  async insertFoodLog({ uid, fid, amount, label, occurredAt }) {
+    const ts = occurredAt || Date.now();
     const meal = {
       uid, meal_created_on: ts, label, sub_label: label,
       category_created_on: null, points: 0, personalised_points: 0,
@@ -76,6 +77,26 @@ export class FoodMarbleApi {
     return { ts };
   }
 
+  // Fallback for a food not in the database: label only, no nutrition breakdown.
+  async insertCustomFoodLog({ uid, label, occurredAt }) {
+    const ts = occurredAt || Date.now();
+    const meal = {
+      uid, meal_created_on: ts, label, sub_label: label,
+      category_created_on: null, points: 0, personalised_points: 0,
+      hidden: false, uploaded: false, parent_meal_created_on: null,
+    };
+    const log = { consumed_on: ts, created_on: ts, logged_on: ts, uid, uploaded: false };
+    await post('insert_all_meal_data.php', {
+      ...this._creds(),
+      meals: [meal],
+      meal_contents: [],
+      meal_logs: [log],
+      combo_logs: [],
+      custom_foods: [],
+    });
+    return { ts };
+  }
+
   async deleteMealLog({ uid, loggedOn }) {
     return post('delete_meal_logs.php', {
       ...this._creds(),
@@ -83,8 +104,9 @@ export class FoodMarbleApi {
     });
   }
 
-  async insertSymptomEntry({ uid, labelId, score }) {
-    const ts = Date.now();
+  // occurredAt: ms epoch for when the symptom happened — defaults to now.
+  async insertSymptomEntry({ uid, labelId, score, occurredAt }) {
+    const ts = occurredAt || Date.now();
     await post('insert_symptom_entries.php', {
       ...this._creds(),
       post_data: [{

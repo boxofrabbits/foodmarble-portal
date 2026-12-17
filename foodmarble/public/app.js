@@ -5,6 +5,17 @@ let selectedFood = null; // { id, name }
 let foodAmount = 1;
 let selectedSymptom = null; // { id, name }
 let symptoms = [];
+let customFoodMode = false;
+
+// datetime-local wants "YYYY-MM-DDTHH:mm" in LOCAL time (no timezone suffix).
+function nowForInput() {
+  const d = new Date();
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  return d.toISOString().slice(0, 16);
+}
+for (const id of ['food-when', 'symptom-when', 'sleep-when', 'stress-when']) {
+  $(`#${id}`).value = nowForInput();
+}
 
 // ---------- tabs ----------
 $$('.tab-btn').forEach((btn) => {
@@ -78,14 +89,40 @@ $('#food-results').addEventListener('click', (e) => {
   $('#food-selected').classList.remove('hidden');
   $('#food-search').value = '';
   $('#food-results').classList.add('hidden');
-  $('#food-submit').disabled = false;
+  updateFoodSubmitState();
 });
 
 $('#food-clear').addEventListener('click', () => {
   selectedFood = null;
   $('#food-selected').classList.add('hidden');
-  $('#food-submit').disabled = true;
+  updateFoodSubmitState();
 });
+
+// ---------- custom food fallback ----------
+$('#food-custom-toggle').addEventListener('click', () => {
+  customFoodMode = !customFoodMode;
+  $('#food-custom-row').classList.toggle('hidden', !customFoodMode);
+  $('#food-custom-toggle').textContent = customFoodMode
+    ? 'Search the food database instead'
+    : "Can't find it? Enter it manually";
+  if (customFoodMode) {
+    selectedFood = null;
+    $('#food-selected').classList.add('hidden');
+    $('#food-search').value = '';
+    $('#food-results').classList.add('hidden');
+  } else {
+    $('#food-custom-name').value = '';
+  }
+  updateFoodSubmitState();
+});
+
+$('#food-custom-name').addEventListener('input', updateFoodSubmitState);
+
+function updateFoodSubmitState() {
+  $('#food-submit').disabled = customFoodMode
+    ? !$('#food-custom-name').value.trim()
+    : !selectedFood;
+}
 
 $$('.step-btn[data-step="food"]').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -96,21 +133,30 @@ $$('.step-btn[data-step="food"]').forEach((btn) => {
 });
 
 $('#food-submit').addEventListener('click', async () => {
-  if (!selectedFood) return;
+  const when = $('#food-when').value;
   const btn = $('#food-submit');
   btn.disabled = true;
   try {
-    await api('api/log/food', {
-      method: 'POST',
-      body: JSON.stringify({ fid: selectedFood.id, name: selectedFood.name, amount: foodAmount }),
-    });
-    toast(`Logged ${selectedFood.name}`);
-    selectedFood = null;
-    $('#food-selected').classList.add('hidden');
+    if (customFoodMode) {
+      const name = $('#food-custom-name').value.trim();
+      if (!name) return;
+      await api('api/log/custom-food', { method: 'POST', body: JSON.stringify({ name, when }) });
+      toast(`Logged ${name}`);
+      $('#food-custom-name').value = '';
+    } else {
+      if (!selectedFood) return;
+      await api('api/log/food', {
+        method: 'POST',
+        body: JSON.stringify({ fid: selectedFood.id, name: selectedFood.name, amount: foodAmount, when }),
+      });
+      toast(`Logged ${selectedFood.name}`);
+      selectedFood = null;
+      $('#food-selected').classList.add('hidden');
+    }
   } catch (err) {
     toast(err.message, true);
   } finally {
-    btn.disabled = !selectedFood;
+    updateFoodSubmitState();
   }
 });
 
@@ -141,9 +187,10 @@ $('#symptom-submit').addEventListener('click', async () => {
   btn.disabled = true;
   try {
     const score = Number($('#symptom-score').value);
+    const when = $('#symptom-when').value;
     await api('api/log/symptom', {
       method: 'POST',
-      body: JSON.stringify({ labelId: selectedSymptom.id, labelName: selectedSymptom.name, score }),
+      body: JSON.stringify({ labelId: selectedSymptom.id, labelName: selectedSymptom.name, score, when }),
     });
     toast(`Logged ${selectedSymptom.name}`);
   } catch (err) {
@@ -163,14 +210,16 @@ $('#stress-score').addEventListener('input', (e) => {
 
 $('#sleep-submit').addEventListener('click', async () => {
   try {
-    await api('api/log/sleep', { method: 'POST', body: JSON.stringify({ score: Number($('#sleep-score').value) }) });
+    const when = $('#sleep-when').value;
+    await api('api/log/sleep', { method: 'POST', body: JSON.stringify({ score: Number($('#sleep-score').value), when }) });
     toast('Sleep score logged');
   } catch (err) { toast(err.message, true); }
 });
 
 $('#stress-submit').addEventListener('click', async () => {
   try {
-    await api('api/log/stress', { method: 'POST', body: JSON.stringify({ score: Number($('#stress-score').value) }) });
+    const when = $('#stress-when').value;
+    await api('api/log/stress', { method: 'POST', body: JSON.stringify({ score: Number($('#stress-score').value), when }) });
     toast('Stress score logged');
   } catch (err) { toast(err.message, true); }
 });
@@ -196,7 +245,7 @@ async function loadHistory() {
 
   const groups = new Map();
   for (const e of entries) {
-    const label = dayLabel(e.loggedAt);
+    const label = dayLabel(e.occurredAt);
     if (!groups.has(label)) groups.set(label, []);
     groups.get(label).push(e);
   }
@@ -210,7 +259,7 @@ async function loadHistory() {
 }
 
 function renderEntry(e) {
-  const time = new Date(e.loggedAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const time = new Date(e.occurredAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   const deletable = Boolean(e.apiRef);
   return `
     <div class="history-entry">

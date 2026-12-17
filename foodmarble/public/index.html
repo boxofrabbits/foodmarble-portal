@@ -39,6 +39,10 @@
             <span id="food-selected-name"></span>
             <button id="food-clear" class="chip-x" aria-label="Clear">×</button>
           </div>
+          <button id="food-custom-toggle" class="link-btn" type="button">Can't find it? Enter it manually</button>
+          <div id="food-custom-row" class="field hidden">
+            <input id="food-custom-name" type="text" placeholder="e.g. Mum's lasagne" autocomplete="off">
+          </div>
           <div class="field stepper-row">
             <label for="food-amount">Amount</label>
             <div class="stepper">
@@ -46,6 +50,10 @@
               <span id="food-amount-val">1</span> serving(s)
               <button class="step-btn" data-step="food" data-dir="1">+</button>
             </div>
+          </div>
+          <div class="field">
+            <label for="food-when">When</label>
+            <input id="food-when" type="datetime-local">
           </div>
           <button id="food-submit" class="btn primary" disabled>Log it</button>
         </div>
@@ -57,6 +65,10 @@
             <label>Severity <span id="symptom-score-val">3.0</span>/10</label>
             <input id="symptom-score" type="range" min="0" max="10" step="0.5" value="3">
           </div>
+          <div class="field">
+            <label for="symptom-when">When</label>
+            <input id="symptom-when" type="datetime-local">
+          </div>
           <button id="symptom-submit" class="btn primary" disabled>Log it</button>
         </div>
 
@@ -67,6 +79,10 @@
               <label>Score <span id="sleep-score-val">5.0</span>/10</label>
               <input id="sleep-score" type="range" min="0" max="10" step="0.5" value="5">
             </div>
+            <div class="field">
+              <label for="sleep-when">For the night of</label>
+              <input id="sleep-when" type="datetime-local">
+            </div>
             <button id="sleep-submit" class="btn secondary">Log sleep</button>
           </div>
           <div class="card half">
@@ -74,6 +90,10 @@
             <div class="field">
               <label>Score <span id="stress-score-val">5.0</span>/10</label>
               <input id="stress-score" type="range" min="0" max="10" step="0.5" value="5">
+            </div>
+            <div class="field">
+              <label for="stress-when">When</label>
+              <input id="stress-when" type="datetime-local">
             </div>
             <button id="stress-submit" class="btn secondary">Log stress</button>
           </div>

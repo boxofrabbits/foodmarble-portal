@@ -84,16 +84,48 @@ app.get('/api/history', (req, res) => {
   res.json(db.listEntries({ days }));
 });
 
+// req.body.when: a datetime-local string ("2026-12-17T08:30") from the browser, in the
+// user's own local time zone, or omitted entirely for "now". Returns ms epoch or undefined.
+function parseWhen(req) {
+  if (!req.body.when) return undefined;
+  const ms = new Date(req.body.when).getTime();
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
 app.post('/api/log/food', async (req, res) => {
   try {
     const { fid, name, amount } = req.body;
+    const occurredAt = parseWhen(req);
     const a = await ensureApi();
-    const { ts } = await a.insertFoodLog({ uid: accountUserId, fid: Number(fid), amount: Number(amount), label: name });
+    const { ts } = await a.insertFoodLog({ uid: accountUserId, fid: Number(fid), amount: Number(amount), label: name, occurredAt });
     const entry = db.addEntry({
       type: 'food',
       label: name,
       detail: `${amount} serving(s)`,
       apiRef: { loggedOn: ts, uid: accountUserId },
+      occurredAt: ts,
+    });
+    res.json(entry);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+// Fallback when the food picker doesn't have the real thing: a label-only entry,
+// same as /api/log/food but with no fid/amount/nutrition data.
+app.post('/api/log/custom-food', async (req, res) => {
+  try {
+    const { name } = req.body;
+    if (!name || !name.trim()) return res.status(400).json({ error: 'Enter a food name.' });
+    const occurredAt = parseWhen(req);
+    const a = await ensureApi();
+    const { ts } = await a.insertCustomFoodLog({ uid: accountUserId, label: name.trim(), occurredAt });
+    const entry = db.addEntry({
+      type: 'food',
+      label: name.trim(),
+      detail: 'custom entry, no nutrition data',
+      apiRef: { loggedOn: ts, uid: accountUserId },
+      occurredAt: ts,
     });
     res.json(entry);
   } catch (err) {
@@ -104,13 +136,15 @@ app.post('/api/log/food', async (req, res) => {
 app.post('/api/log/symptom', async (req, res) => {
   try {
     const { labelId, labelName, score } = req.body;
+    const occurredAt = parseWhen(req);
     const a = await ensureApi();
-    const { ts } = await a.insertSymptomEntry({ uid: accountUserId, labelId: Number(labelId), score: Number(score) });
+    const { ts } = await a.insertSymptomEntry({ uid: accountUserId, labelId: Number(labelId), score: Number(score), occurredAt });
     const entry = db.addEntry({
       type: 'symptom',
       label: labelName,
       detail: `severity ${score}`,
       apiRef: { createdOn: ts },
+      occurredAt: ts,
     });
     res.json(entry);
   } catch (err) {
@@ -121,9 +155,10 @@ app.post('/api/log/symptom', async (req, res) => {
 app.post('/api/log/sleep', async (req, res) => {
   try {
     const { score } = req.body;
+    const occurredAt = parseWhen(req);
     const a = await ensureApi();
-    await a.insertSleepScore({ score: Number(score) });
-    const entry = db.addEntry({ type: 'sleep', label: 'Sleep score', detail: String(score), apiRef: null });
+    await a.insertSleepScore({ score: Number(score), pertainsTo: occurredAt });
+    const entry = db.addEntry({ type: 'sleep', label: 'Sleep score', detail: String(score), apiRef: null, occurredAt });
     res.json(entry);
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
@@ -133,9 +168,10 @@ app.post('/api/log/sleep', async (req, res) => {
 app.post('/api/log/stress', async (req, res) => {
   try {
     const { score } = req.body;
+    const occurredAt = parseWhen(req);
     const a = await ensureApi();
-    await a.insertStressScore({ score: Number(score) });
-    const entry = db.addEntry({ type: 'stress', label: 'Stress score', detail: String(score), apiRef: null });
+    await a.insertStressScore({ score: Number(score), pertainsTo: occurredAt });
+    const entry = db.addEntry({ type: 'stress', label: 'Stress score', detail: String(score), apiRef: null, occurredAt });
     res.json(entry);
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });

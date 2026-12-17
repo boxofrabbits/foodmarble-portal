@@ -36,13 +36,17 @@ export class Db {
 
   // type: 'food' | 'symptom' | 'sleep' | 'stress'
   // apiRef: whatever's needed to delete it later (shape depends on type)
-  addEntry({ type, label, detail, apiRef }) {
+  // occurredAt: when the thing actually happened (user-editable); loggedAt is always
+  // real submission time, kept for audit even when occurredAt is backdated.
+  addEntry({ type, label, detail, apiRef, occurredAt }) {
+    const now = Date.now();
     const entry = {
       id: crypto.randomUUID(),
       type,
       label,
       detail: detail || null,
-      loggedAt: Date.now(),
+      loggedAt: now,
+      occurredAt: occurredAt || now,
       apiRef,
     };
     this.data.entries.push(entry);
@@ -62,12 +66,13 @@ export class Db {
     return this.data.entries.find((e) => e.id === id) || null;
   }
 
-  // Newest first, optionally only the last N days.
+  // Newest-occurred first, optionally only the last N days (by occurredAt, since
+  // that's what the history view groups and displays by).
   listEntries({ days } = {}) {
-    let entries = [...this.data.entries].sort((a, b) => b.loggedAt - a.loggedAt);
+    let entries = [...this.data.entries].sort((a, b) => b.occurredAt - a.occurredAt);
     if (days) {
       const cutoff = Date.now() - days * 86400000;
-      entries = entries.filter((e) => e.loggedAt >= cutoff);
+      entries = entries.filter((e) => e.occurredAt >= cutoff);
     }
     return entries;
   }
