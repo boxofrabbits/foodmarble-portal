@@ -28,6 +28,18 @@ async function post(path, params) {
   return json;
 }
 
+// A plain Date.now() can collide when two inserts happen in the same millisecond (confirmed:
+// an external agent driving this API in a tight loop hit this with symptom entries — the
+// second insert silently overwrote/was skipped because FoodMarble keys rows by created_on).
+// This guarantees every id this process hands out is strictly increasing and never repeats,
+// even across a backdated "when" that reuses an earlier real-world moment.
+let _lastTs = 0;
+function nextTs() {
+  const now = Date.now();
+  _lastTs = now > _lastTs ? now : _lastTs + 1;
+  return _lastTs;
+}
+
 export class FoodMarbleApi {
   constructor({ email, password }) {
     this.email = email;
@@ -84,21 +96,34 @@ export class FoodMarbleApi {
     return post('get_symptoms.php', this._creds());
   }
 
+  // `medications` is FoodMarble's global catalog (all returned as uid:0, hidden:true in
+  // practice) -- the real account's logged doses live in `medication_entries`.
+  async getAllMedData() {
+    return post('get_all_med_data.php', this._creds());
+  }
+
+  async getPeriodLogs() {
+    return post('get_period_logs.php', this._creds());
+  }
+
   // uid: the account's internal numeric id (from signup/login response).
   // occurredAt: ms epoch for when this was actually eaten — defaults to now.
+  // rowId (created_on/logged_on) is always a fresh unique id, independent of occurredAt, so
+  // two entries backdated to the same minute never collide.
   async insertFoodLog({ uid, fid, amount, label, occurredAt }) {
-    const ts = occurredAt || Date.now();
+    const rowId = nextTs();
+    const consumedOn = occurredAt || rowId;
     const meal = {
-      uid, meal_created_on: ts, label, sub_label: label,
+      uid, meal_created_on: rowId, label, sub_label: label,
       category_created_on: null, points: 0, personalised_points: 0,
       hidden: false, uploaded: false, parent_meal_created_on: null,
     };
     const content = {
-      uid, meal_created_on: ts, custom_food_created_on: 0,
+      uid, meal_created_on: rowId, custom_food_created_on: 0,
       fid, amount, units_id: 2, type: 'BUILT_IN_FOOD', id: fid,
     };
-    const log = { consumed_on: ts, created_on: ts, logged_on: ts, uid, uploaded: false };
-    await post('insert_all_meal_data.php', {
+    const log = { consumed_on: consumedOn, created_on: rowId, logged_on: rowId, uid, uploaded: false };
+    const result = await post('insert_all_meal_data.php', {
       ...this._creds(),
       meals: [meal],
       meal_contents: [content],
@@ -106,19 +131,20 @@ export class FoodMarbleApi {
       combo_logs: [],
       custom_foods: [],
     });
-    return { ts };
+    return { ts: rowId, result };
   }
 
   // Fallback for a food not in the database: label only, no nutrition breakdown.
   async insertCustomFoodLog({ uid, label, occurredAt }) {
-    const ts = occurredAt || Date.now();
+    const rowId = nextTs();
+    const consumedOn = occurredAt || rowId;
     const meal = {
-      uid, meal_created_on: ts, label, sub_label: label,
+      uid, meal_created_on: rowId, label, sub_label: label,
       category_created_on: null, points: 0, personalised_points: 0,
       hidden: false, uploaded: false, parent_meal_created_on: null,
     };
-    const log = { consumed_on: ts, created_on: ts, logged_on: ts, uid, uploaded: false };
-    await post('insert_all_meal_data.php', {
+    const log = { consumed_on: consumedOn, created_on: rowId, logged_on: rowId, uid, uploaded: false };
+    const result = await post('insert_all_meal_data.php', {
       ...this._creds(),
       meals: [meal],
       meal_contents: [],
@@ -126,7 +152,7 @@ export class FoodMarbleApi {
       combo_logs: [],
       custom_foods: [],
     });
-    return { ts };
+    return { ts: rowId, result };
   }
 
   async deleteMealLog({ uid, loggedOn }) {
@@ -138,15 +164,15 @@ export class FoodMarbleApi {
 
   // occurredAt: ms epoch for when the symptom happened — defaults to now.
   async insertSymptomEntry({ uid, labelId, score, occurredAt }) {
-    const ts = occurredAt || Date.now();
-    await post('insert_symptom_entries.php', {
+    const rowId = nextTs();
+    const result = await post('insert_symptom_entries.php', {
       ...this._creds(),
       post_data: [{
-        uid, created_on: ts, pertains_to: ts,
+        uid, created_on: rowId, pertains_to: occurredAt || rowId,
         symptom_label_created_on: labelId, symptom_score: score,
       }],
     });
-    return { ts };
+    return { ts: rowId, result };
   }
 
   // Confirmed shape: a single object, not an array — unlike every insert endpoint.
@@ -158,20 +184,57 @@ export class FoodMarbleApi {
   }
 
   async insertSleepScore({ score, pertainsTo }) {
-    const ts = Date.now();
-    await post('insert_sleep_scores.php', {
+    const rowId = nextTs();
+    const result = await post('insert_sleep_scores.php', {
       ...this._creds(),
-      post_data: [{ created_on: ts, pertains_to: pertainsTo || ts, sleep_score: score }],
+      post_data: [{ created_on: rowId, pertains_to: pertainsTo || rowId, sleep_score: score }],
     });
-    return { ts };
+    return { ts: rowId, result };
   }
 
   async insertStressScore({ score, pertainsTo }) {
-    const ts = Date.now();
-    await post('insert_stress_scores.php', {
+    const rowId = nextTs();
+    const result = await post('insert_stress_scores.php', {
       ...this._creds(),
-      post_data: [{ created_on: ts, pertains_to: pertainsTo || ts, stress_score: score }],
+      post_data: [{ created_on: rowId, pertains_to: pertainsTo || rowId, stress_score: score }],
     });
-    return { ts };
+    return { ts: rowId, result };
+  }
+
+  // duration: number of days. pertainsTo: which day this entry is for (defaults to today).
+  async insertPeriodLog({ uid, duration, pertainsTo }) {
+    const rowId = nextTs();
+    const result = await post('insert_period_logs.php', {
+      ...this._creds(),
+      post_data: [{ created_on: rowId, duration, pertains_to: pertainsTo || rowId, uid, uploaded: false }],
+    });
+    return { ts: rowId, result };
+  }
+
+  // medCreatedOn: the catalog medication's id (from getAllMedData().medications).
+  async insertMedEntry({ uid, medCreatedOn, dose, unitsId, occurredAt }) {
+    const rowId = nextTs();
+    // The real app always sends all three keys, blank-string for the ones it has nothing
+    // for this call — matched here in case the endpoint expects all three present.
+    const result = await post('insert_all_med_data.php', {
+      ...this._creds(),
+      medications: '',
+      medication_entries: [{
+        uid, med_created_on: medCreatedOn, med_logged_on: rowId,
+        med_consumed_on: occurredAt || rowId, dose, units_id: unitsId,
+      }],
+      medication_regimens: '',
+    });
+    return { ts: rowId, result };
+  }
+
+  // when: ms epoch this note pertains to — defaults to now.
+  async insertNote({ uid, text, when }) {
+    const rowId = nextTs();
+    const result = await post('insert_notes.php', {
+      ...this._creds(),
+      post_data: [{ uid, created_on: rowId, pertains_to: when || rowId, text, is_uploaded: false }],
+    });
+    return { ts: rowId, result };
   }
 }

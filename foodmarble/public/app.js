@@ -13,7 +13,7 @@ function nowForInput() {
   d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
   return d.toISOString().slice(0, 16);
 }
-for (const id of ['food-when', 'symptom-when', 'sleep-when', 'stress-when']) {
+for (const id of ['food-when', 'symptom-when', 'sleep-when', 'stress-when', 'med-when', 'period-when', 'note-when']) {
   $(`#${id}`).value = nowForInput();
 }
 
@@ -224,8 +224,101 @@ $('#stress-submit').addEventListener('click', async () => {
   } catch (err) { toast(err.message, true); }
 });
 
+// ---------- medications ----------
+let selectedMed = null; // { id, name, unitsId }
+let medSearchTimer = null;
+
+$('#med-search').addEventListener('input', (e) => {
+  const q = e.target.value;
+  clearTimeout(medSearchTimer);
+  medSearchTimer = setTimeout(() => runMedSearch(q), 150);
+});
+
+async function runMedSearch(q) {
+  const box = $('#med-results');
+  if (!q.trim()) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  const items = await api(`api/medications?q=${encodeURIComponent(q)}`);
+  if (!items.length) {
+    box.innerHTML = '<div class="no-results">No medications match that search</div>';
+  } else {
+    box.innerHTML = items.map((m) =>
+      `<div class="result-item" data-id="${m.med_created_on}" data-name="${escapeAttr(m.trade_name)}" data-dose="${m.default_dose}" data-units="${m.units_id}">${escapeHtml(m.trade_name)}</div>`
+    ).join('');
+  }
+  box.classList.remove('hidden');
+}
+
+$('#med-results').addEventListener('click', (e) => {
+  const item = e.target.closest('.result-item');
+  if (!item || !item.dataset.id) return;
+  selectedMed = { id: Number(item.dataset.id), name: item.dataset.name, unitsId: Number(item.dataset.units) };
+  $('#med-selected-name').textContent = selectedMed.name;
+  $('#med-selected').classList.remove('hidden');
+  $('#med-dose').value = item.dataset.dose;
+  $('#med-search').value = '';
+  $('#med-results').classList.add('hidden');
+  $('#med-submit').disabled = false;
+});
+
+$('#med-clear').addEventListener('click', () => {
+  selectedMed = null;
+  $('#med-selected').classList.add('hidden');
+  $('#med-submit').disabled = true;
+});
+
+$('#med-submit').addEventListener('click', async () => {
+  if (!selectedMed) return;
+  const btn = $('#med-submit');
+  btn.disabled = true;
+  try {
+    const dose = Number($('#med-dose').value);
+    const when = $('#med-when').value;
+    await api('api/log/med', {
+      method: 'POST',
+      body: JSON.stringify({ medCreatedOn: selectedMed.id, dose, unitsId: selectedMed.unitsId, when }),
+    });
+    toast(`Logged ${selectedMed.name}`);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = !selectedMed;
+  }
+});
+
+// ---------- period ----------
+$('#period-submit').addEventListener('click', async () => {
+  try {
+    const duration = Number($('#period-duration').value);
+    const when = $('#period-when').value;
+    await api('api/log/period', { method: 'POST', body: JSON.stringify({ duration, when }) });
+    toast('Period logged');
+  } catch (err) { toast(err.message, true); }
+});
+
+// ---------- note ----------
+$('#note-text').addEventListener('input', (e) => {
+  $('#note-submit').disabled = !e.target.value.trim();
+});
+
+$('#note-submit').addEventListener('click', async () => {
+  const text = $('#note-text').value.trim();
+  if (!text) return;
+  const btn = $('#note-submit');
+  btn.disabled = true;
+  try {
+    const when = $('#note-when').value;
+    await api('api/log/note', { method: 'POST', body: JSON.stringify({ text, when }) });
+    toast('Note logged');
+    $('#note-text').value = '';
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = !$('#note-text').value.trim();
+  }
+});
+
 // ---------- history ----------
-const TYPE_ICON = { food: '🍽️', symptom: '😣', sleep: '😴', stress: '😰', test: '💨', note: '📝' };
+const TYPE_ICON = { food: '🍽️', symptom: '😣', sleep: '😴', stress: '😰', test: '💨', note: '📝', med: '💊', period: '🩸' };
 
 function dayLabel(ts) {
   const d = new Date(ts);
