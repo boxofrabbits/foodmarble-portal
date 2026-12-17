@@ -274,10 +274,61 @@ input[type="datetime-local"] {
   font-family: inherit;
 }
 
-.history-day {
-  margin-bottom: 1.5rem;
+.day-strip-row {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  margin-bottom: 1rem;
 }
-.history-day-label {
+.day-strip {
+  flex: 1;
+  display: flex;
+  gap: 0.4rem;
+  overflow-x: auto;
+  scroll-behavior: smooth;
+  padding: 0.2rem 0.1rem;
+}
+.day-strip::-webkit-scrollbar { display: none; }
+.day-chip {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 0.5rem 0.7rem;
+  min-width: 3.1rem;
+  cursor: pointer;
+  color: var(--text);
+}
+.day-chip .dow {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  letter-spacing: 0.03em;
+}
+.day-chip .dom { font-size: 1.05rem; font-weight: 700; }
+.day-chip.today { border-color: var(--accent); }
+.day-chip.selected {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.day-chip.selected .dow,
+.day-chip.selected .dom { color: #fff; }
+.day-nav-btn {
+  flex: 0 0 auto;
+  background: none;
+  border: none;
+  font-size: 1.4rem;
+  line-height: 1;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0.4rem 0.3rem;
+}
+.day-heading {
   font-size: 0.85rem;
   font-weight: 700;
   color: var(--text-muted);

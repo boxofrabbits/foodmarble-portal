@@ -24,7 +24,7 @@ $$('.tab-btn').forEach((btn) => {
     btn.classList.add('active');
     $$('.tab-panel').forEach((p) => p.classList.add('hidden'));
     $(`#tab-${btn.dataset.tab}`).classList.remove('hidden');
-    if (btn.dataset.tab === 'history') loadHistory();
+    if (btn.dataset.tab === 'history') { renderDayStrip(); loadDay(selectedDate); }
   });
 });
 
@@ -317,38 +317,68 @@ $('#note-submit').addEventListener('click', async () => {
   }
 });
 
-// ---------- history ----------
+// ---------- history: day tabs (calendar strip) ----------
 const TYPE_ICON = { food: '🍽️', symptom: '😣', sleep: '😴', stress: '😰', test: '💨', note: '📝', med: '💊', period: '🩸' };
 
-function dayLabel(ts) {
-  const d = new Date(ts);
-  const today = new Date();
-  const yest = new Date(today); yest.setDate(yest.getDate() - 1);
-  const sameDay = (a, b) => a.toDateString() === b.toDateString();
-  if (sameDay(d, today)) return 'Today';
-  if (sameDay(d, yest)) return 'Yesterday';
-  return d.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+function toDateStr(d) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+function addDays(d, n) {
+  const r = new Date(d);
+  r.setDate(r.getDate() + n);
+  return r;
 }
 
-async function loadHistory() {
-  const entries = await api('api/history?days=30');
+const STRIP_SIZE = 10;
+let selectedDate = toDateStr(new Date());
+let stripEnd = new Date(); // rightmost (latest) date currently shown in the strip
+
+function renderDayStrip() {
+  const todayStr = toDateStr(new Date());
+  const days = [];
+  for (let i = STRIP_SIZE - 1; i >= 0; i--) days.push(addDays(stripEnd, -i));
+  $('#day-strip').innerHTML = days.map((d) => {
+    const ds = toDateStr(d);
+    const classes = ['day-chip'];
+    if (ds === todayStr) classes.push('today');
+    if (ds === selectedDate) classes.push('selected');
+    return `<div class="${classes.join(' ')}" data-date="${ds}"><span class="dow">${d.toLocaleDateString(undefined, { weekday: 'short' })}</span><span class="dom">${d.getDate()}</span></div>`;
+  }).join('');
+}
+
+$('#day-strip').addEventListener('click', (e) => {
+  const chip = e.target.closest('.day-chip');
+  if (!chip) return;
+  selectedDate = chip.dataset.date;
+  renderDayStrip();
+  loadDay(selectedDate);
+});
+
+$('#day-prev').addEventListener('click', () => {
+  stripEnd = addDays(stripEnd, -STRIP_SIZE);
+  renderDayStrip();
+});
+
+$('#day-next').addEventListener('click', () => {
+  const today = new Date();
+  const proposed = addDays(stripEnd, STRIP_SIZE);
+  stripEnd = proposed > today ? today : proposed;
+  renderDayStrip();
+});
+
+async function loadDay(dateStr) {
+  const data = await api(`api/day?date=${dateStr}`);
+  const entries = data.entries || [];
   const list = $('#history-list');
   $('#history-empty').classList.toggle('hidden', entries.length > 0);
-  if (!entries.length) { list.innerHTML = ''; return; }
-
-  const groups = new Map();
-  for (const e of entries) {
-    const label = dayLabel(e.occurredAt);
-    if (!groups.has(label)) groups.set(label, []);
-    groups.get(label).push(e);
-  }
-
-  list.innerHTML = [...groups.entries()].map(([label, items]) => `
-    <div class="history-day">
-      <div class="history-day-label">${label}</div>
-      ${items.map(renderEntry).join('')}
-    </div>
-  `).join('');
+  const d = new Date(`${dateStr}T00:00:00`);
+  const todayStr = toDateStr(new Date());
+  const yestStr = toDateStr(addDays(new Date(), -1));
+  $('#day-heading').textContent = dateStr === todayStr ? 'Today'
+    : dateStr === yestStr ? 'Yesterday'
+    : d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+  list.innerHTML = entries.map(renderEntry).join('');
 }
 
 function renderEntry(e) {
@@ -374,7 +404,7 @@ $('#history-list').addEventListener('click', async (e) => {
   try {
     await api(`api/history/${btn.dataset.id}`, { method: 'DELETE' });
     toast('Deleted');
-    loadHistory();
+    loadDay(selectedDate);
   } catch (err) {
     toast(err.message, true);
   }

@@ -148,8 +148,14 @@
 
       <!-- HISTORY TAB -->
       <section id="tab-history" class="tab-panel hidden">
+        <div class="day-strip-row">
+          <button id="day-prev" class="day-nav-btn" aria-label="Earlier days">‹</button>
+          <div id="day-strip" class="day-strip"></div>
+          <button id="day-next" class="day-nav-btn" aria-label="Later days">›</button>
+        </div>
+        <div id="day-heading" class="day-heading"></div>
         <div id="history-list"></div>
-        <p id="history-empty" class="empty hidden">Nothing in your account yet.</p>
+        <p id="history-empty" class="empty hidden">Nothing logged this day.</p>
         <p class="hint">This is your real FoodMarble account history — meals, symptoms, sleep,
           stress, notes and breath tests, including anything logged in the mobile app itself.
           🗑 deletes food and symptom entries directly from your account; sleep, stress, notes
