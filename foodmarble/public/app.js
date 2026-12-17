@@ -24,7 +24,7 @@ $$('.tab-btn').forEach((btn) => {
     btn.classList.add('active');
     $$('.tab-panel').forEach((p) => p.classList.add('hidden'));
     $(`#tab-${btn.dataset.tab}`).classList.remove('hidden');
-    if (btn.dataset.tab === 'history') { renderDayStrip(); loadDay(selectedDate); }
+    if (btn.dataset.tab === 'history') { $('#day-date-input').value = selectedDate; renderDayStrip(); loadDay(selectedDate); }
   });
 });
 
@@ -333,6 +333,8 @@ function addDays(d, n) {
 const STRIP_SIZE = 10;
 let selectedDate = toDateStr(new Date());
 let stripEnd = new Date(); // rightmost (latest) date currently shown in the strip
+$('#day-date-input').max = selectedDate;
+$('#day-date-input').value = selectedDate;
 
 function renderDayStrip() {
   const todayStr = toDateStr(new Date());
@@ -351,6 +353,7 @@ $('#day-strip').addEventListener('click', (e) => {
   const chip = e.target.closest('.day-chip');
   if (!chip) return;
   selectedDate = chip.dataset.date;
+  $('#day-date-input').value = selectedDate;
   renderDayStrip();
   loadDay(selectedDate);
 });
@@ -365,6 +368,26 @@ $('#day-next').addEventListener('click', () => {
   const proposed = addDays(stripEnd, STRIP_SIZE);
   stripEnd = proposed > today ? today : proposed;
   renderDayStrip();
+});
+
+// Jumping straight to any date (instead of paging the strip chip-by-chip) is what makes this
+// scale once there's months of data — the strip alone would get tedious to navigate back through.
+$('#day-date-input').addEventListener('change', (e) => {
+  if (!e.target.value) return;
+  const jumpDate = new Date(`${e.target.value}T00:00:00`);
+  const today = new Date();
+  selectedDate = e.target.value;
+  stripEnd = jumpDate > today ? today : jumpDate;
+  renderDayStrip();
+  loadDay(selectedDate);
+});
+
+$('#day-today-btn').addEventListener('click', () => {
+  selectedDate = toDateStr(new Date());
+  stripEnd = new Date();
+  $('#day-date-input').value = selectedDate;
+  renderDayStrip();
+  loadDay(selectedDate);
 });
 
 async function loadDay(dateStr) {
