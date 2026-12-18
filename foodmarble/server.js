@@ -40,6 +40,7 @@ const FOOD_BY_ID = new Map(FOODS.map((f) => [f.id, f]));
 // mannitol=bif13 (inferred by position/plausibility, not independently confirmed), inulin=bif14,
 // fos=bif15, gos=bif16. See API_NOTES.md for the confirmed examples.
 const FODMAP_KEYS = ['fructose', 'lactose', 'sorbitol', 'mannitol', 'inulin', 'fos', 'gos'];
+const FODMAP_LABELS = { fructose: 'Fructose', lactose: 'Lactose', sorbitol: 'Sorbitol', mannitol: 'Mannitol', inulin: 'Inulin', fos: 'FOS', gos: 'GOS' };
 const GRAMS_PER_OZ = 28.3495231;
 
 // Converts a logged amount+unitsId to grams for a known food, or null if unsupported --
@@ -312,17 +313,46 @@ async function buildHistoryEntries(a) {
     : SYMPTOM_NAME_BY_ID;
 
   const mealByCreatedOn = new Map((mealData.meals || []).map((m) => [m.meal_created_on, m]));
+
+  // meal_contents is a flat, account-wide list — group it by meal_created_on so each meal's
+  // own ingredients can be found (same key meal.meal_created_on uses).
+  const contentsByMeal = new Map();
+  for (const c of mealData.meal_contents || []) {
+    if (!contentsByMeal.has(c.meal_created_on)) contentsByMeal.set(c.meal_created_on, []);
+    contentsByMeal.get(c.meal_created_on).push(c);
+  }
+
   const entries = [];
 
   for (const log of mealData.meal_logs || []) {
     // meal_logs rows have no meal_created_on field at all — the real link is
     // log.created_on === meal.meal_created_on (both set to the same ts on insert).
     const meal = mealByCreatedOn.get(log.created_on);
+    const contents = (meal && contentsByMeal.get(meal.meal_created_on)) || [];
+    const builtInItems = contents
+      .filter((c) => c.type === 'BUILT_IN_FOOD' && c.fid)
+      .map((c) => ({ fid: c.fid, amount: c.amount, unitsId: c.units_id }));
+    const { totals: fodmap, skippedItems } = computeFodmapTotals(builtInItems);
+
+    // FoodMarble's own points/personalised_points aren't shown here: they're never computed
+    // server-side (see the comment near insertMealLog) and this add-on always sends 0, so
+    // displaying them would just show "0 points" for every meal logged through here. The
+    // decoded FODMAP breakdown is the only real per-meal signal available.
+    let detail = null;
+    if (builtInItems.length > 0) {
+      const nonZero = FODMAP_KEYS.filter((k) => fodmap[k] > 0);
+      detail = nonZero.length
+        ? nonZero.map((k) => `${FODMAP_LABELS[k]} ${fodmap[k].toFixed(2)}g`).join(' · ')
+        : 'FODMAP: none detected';
+      if (skippedItems > 0) detail += ` (${skippedItems} item(s) not counted)`;
+    }
+
     entries.push({
       id: `food:${log.logged_on}`,
       type: 'food',
       label: meal ? meal.label : '(meal definition not found)',
-      detail: meal && meal.points ? `${meal.points} points` : null,
+      detail,
+      fodmap,
       occurredAt: log.consumed_on,
       deletable: true,
     });
