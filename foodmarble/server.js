@@ -329,8 +329,11 @@ async function buildHistoryEntries(a) {
     // log.created_on === meal.meal_created_on (both set to the same ts on insert).
     const meal = mealByCreatedOn.get(log.created_on);
     const contents = (meal && contentsByMeal.get(meal.meal_created_on)) || [];
+    // get_all_meal_data.php's meal_contents rows never carry a type field on read-back
+    // (that's only sent on insert) -- fid presence is the real, confirmed way to tell a
+    // built-in-food row from a custom-food row (which has custom_food_created_on instead).
     const builtInItems = contents
-      .filter((c) => c.type === 'BUILT_IN_FOOD' && c.fid)
+      .filter((c) => c.fid)
       .map((c) => ({ fid: c.fid, amount: c.amount, unitsId: c.units_id }));
     const { totals: fodmap, skippedItems } = computeFodmapTotals(builtInItems);
 
@@ -432,24 +435,6 @@ async function buildHistoryEntries(a) {
     source: portalIds.has(e.id) ? 'portal' : 'app',
   }));
 }
-
-// TEMPORARY diagnostic route -- investigating the nutrition agent's bug report that
-// meal_contents isn't being found for two specific real meals. Read-only. Remove once resolved.
-app.get('/api/_debug/meal/:createdOn', async (req, res) => {
-  try {
-    const target = Number(req.params.createdOn);
-    const a = await ensureApi();
-    const mealData = await a.getAllMealData();
-    const meal = (mealData.meals || []).find((m) => m.meal_created_on === target);
-    const log = (mealData.meal_logs || []).find((l) => l.created_on === target);
-    const contents = (mealData.meal_contents || []).filter((c) => c.meal_created_on === target);
-    const customFoods = (mealData.custom_foods || []).filter((cf) =>
-      contents.some((c) => c.custom_food_created_on === cf.custom_food_created_on && cf.custom_food_created_on));
-    res.json({ target, meal, log, contents, customFoods, totalMealContentsOnAccount: (mealData.meal_contents || []).length });
-  } catch (err) {
-    res.status(err.status || 500).json({ error: err.message });
-  }
-});
 
 app.get('/api/history', async (req, res) => {
   try {
