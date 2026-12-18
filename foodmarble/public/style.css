@@ -418,21 +418,20 @@ input[type="datetime-local"] {
   padding: 0.75rem 1rem;
   margin-bottom: 0.5rem;
 }
-.history-icon { font-size: 1.3rem; }
 .history-body { flex: 1; min-width: 0; }
 .history-label { font-weight: 600; }
 .history-detail { font-size: 0.85rem; color: var(--text-muted); }
 .history-time { font-size: 0.78rem; color: var(--text-muted); white-space: nowrap; }
 .history-delete {
   background: none;
-  border: none;
+  border: 1px solid var(--border);
   color: var(--text-muted);
-  font-size: 1.1rem;
+  font-size: 0.78rem;
   cursor: pointer;
-  padding: 0.3rem;
-  border-radius: 50%;
+  padding: 0.3rem 0.6rem;
+  border-radius: 8px;
 }
-.history-delete:hover { background: #fbe9ea; color: var(--danger); }
+.history-delete:hover { background: #fbe9ea; color: var(--danger); border-color: var(--danger); }
 .history-delete:disabled { opacity: 0.3; cursor: not-allowed; }
 
 .empty { color: var(--text-muted); text-align: center; padding: 2rem 0; }

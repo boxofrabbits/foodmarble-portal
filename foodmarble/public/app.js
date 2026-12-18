@@ -432,7 +432,6 @@ $('#note-submit').addEventListener('click', async () => {
 });
 
 // ---------- history: day tabs (calendar strip) ----------
-const TYPE_ICON = { food: '🍽️', symptom: '😣', sleep: '😴', stress: '😰', test: '💨', note: '📝', med: '💊', period: '🩸' };
 
 function toDateStr(d) {
   const pad = (n) => String(n).padStart(2, '0');
@@ -624,13 +623,12 @@ function renderEntry(e) {
   const deletable = Boolean(e.deletable);
   return `
     <div class="history-entry">
-      <div class="history-icon">${TYPE_ICON[e.type] || '•'}</div>
       <div class="history-body">
         <div class="history-label">${escapeHtml(e.label)}</div>
         ${e.detail ? `<div class="history-detail">${escapeHtml(e.detail)}</div>` : ''}
       </div>
       <div class="history-time">${time}</div>
-      <button class="history-delete" data-id="${e.id}" ${deletable ? '' : 'disabled title="Deleting this type isn\'t supported yet"'}>🗑</button>
+      <button class="history-delete" data-id="${e.id}" ${deletable ? '' : 'disabled title="Deleting this type isn\'t supported yet"'}>Delete</button>
     </div>
   `;
 }
