@@ -433,6 +433,24 @@ async function buildHistoryEntries(a) {
   }));
 }
 
+// TEMPORARY diagnostic route -- investigating the nutrition agent's bug report that
+// meal_contents isn't being found for two specific real meals. Read-only. Remove once resolved.
+app.get('/api/_debug/meal/:createdOn', async (req, res) => {
+  try {
+    const target = Number(req.params.createdOn);
+    const a = await ensureApi();
+    const mealData = await a.getAllMealData();
+    const meal = (mealData.meals || []).find((m) => m.meal_created_on === target);
+    const log = (mealData.meal_logs || []).find((l) => l.created_on === target);
+    const contents = (mealData.meal_contents || []).filter((c) => c.meal_created_on === target);
+    const customFoods = (mealData.custom_foods || []).filter((cf) =>
+      contents.some((c) => c.custom_food_created_on === cf.custom_food_created_on && cf.custom_food_created_on));
+    res.json({ target, meal, log, contents, customFoods, totalMealContentsOnAccount: (mealData.meal_contents || []).length });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
 app.get('/api/history', async (req, res) => {
   try {
     const days = req.query.days ? Number(req.query.days) : undefined;
