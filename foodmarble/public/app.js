@@ -592,24 +592,11 @@ async function loadDashboard() {
     </div>
   `).join('');
 
-  // --- recent activity list (last 24h, oldest first) ---
-  const ordered = [...recent].sort((a, b) => a.occurredAt - b.occurredAt);
+  // --- recent activity list (last 24h, newest first; read-only -- delete from History) ---
+  const ordered = [...recent].sort((a, b) => b.occurredAt - a.occurredAt);
   $('#dashboard-recent-empty').classList.toggle('hidden', ordered.length > 0);
-  $('#dashboard-recent').innerHTML = ordered.map(renderEntry).join('');
+  $('#dashboard-recent').innerHTML = ordered.map((e) => renderEntry(e, false)).join('');
 }
-
-$('#dashboard-recent').addEventListener('click', async (e) => {
-  const btn = e.target.closest('.history-delete');
-  if (!btn || btn.disabled) return;
-  if (!confirm('Delete this entry from FoodMarble?')) return;
-  try {
-    await api(`api/history/${btn.dataset.id}`, { method: 'DELETE' });
-    toast('Deleted');
-    loadDashboard();
-  } catch (err) {
-    toast(err.message, true);
-  }
-});
 
 function timeAgo(ts) {
   const mins = Math.round((Date.now() - ts) / 60000);
@@ -620,7 +607,7 @@ function timeAgo(ts) {
   return `${Math.round(hours / 24)}d ago`;
 }
 
-function renderEntry(e) {
+function renderEntry(e, showDelete = true) {
   const time = new Date(e.occurredAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   const deletable = Boolean(e.deletable);
   return `
@@ -630,7 +617,7 @@ function renderEntry(e) {
         ${e.detail ? `<div class="history-detail">${escapeHtml(e.detail)}</div>` : ''}
       </div>
       <div class="history-time">${time}</div>
-      <button class="history-delete" data-id="${e.id}" ${deletable ? '' : 'disabled title="Deleting this type isn\'t supported yet"'}>Delete</button>
+      ${showDelete ? `<button class="history-delete" data-id="${e.id}" ${deletable ? '' : 'disabled title="Deleting this type isn\'t supported yet"'}>Delete</button>` : ''}
     </div>
   `;
 }
