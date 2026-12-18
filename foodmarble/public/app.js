@@ -235,7 +235,12 @@ $$('.tab-btn').forEach((btn) => {
     $$('.tab-panel').forEach((p) => p.classList.add('hidden'));
     $(`#tab-${btn.dataset.tab}`).classList.remove('hidden');
     if (btn.dataset.tab === 'history') { $('#day-date-input').value = selectedDate; renderDayStrip(); loadDay(selectedDate); }
+    if (btn.dataset.tab === 'dashboard') loadDashboard();
   });
+});
+
+$('#dashboard-view-history').addEventListener('click', () => {
+  $('.tab-btn[data-tab="history"]').click();
 });
 
 // ---------- toast ----------
@@ -513,6 +518,107 @@ async function loadDay(dateStr) {
   list.innerHTML = entries.map(renderEntry).join('');
 }
 
+// ---------- dashboard (home tab) ----------
+async function loadDashboard() {
+  const since = Date.now() - 24 * 60 * 60 * 1000;
+  const [recent, tests, sleepStress] = await Promise.all([
+    api(`api/history?from=${since}`),
+    api('api/tests').catch(() => []),
+    api('api/history?days=14&type=sleep,stress').catch(() => []),
+  ]);
+
+  // --- FODMAP hero ---
+  const foodEntries = recent.filter((e) => e.type === 'food');
+  const totals = Object.fromEntries(FODMAP_KEYS.map((k) => [k, 0]));
+  let countedMeals = 0;
+  for (const e of foodEntries) {
+    if (!e.fodmap) continue;
+    const any = FODMAP_KEYS.some((k) => e.fodmap[k] > 0);
+    if (any) countedMeals++;
+    for (const k of FODMAP_KEYS) totals[k] += e.fodmap[k] || 0;
+  }
+  for (const k of FODMAP_KEYS) totals[k] = Math.round(totals[k] * 100) / 100;
+
+  const fodmapBox = $('#dashboard-fodmap');
+  const nonZero = FODMAP_KEYS.filter((k) => totals[k] > 0);
+  fodmapBox.innerHTML = FODMAP_KEYS.map((k) =>
+    `<div class="fodmap-preview-item"><span class="label">${FODMAP_LABELS[k]}</span><span>${totals[k].toFixed(2)}g</span></div>`
+  ).join('');
+
+  const noteEl = $('#dashboard-fodmap-note');
+  if (foodEntries.length === 0) {
+    noteEl.textContent = 'No meals logged in the last 24 hours.';
+    noteEl.classList.remove('hidden');
+  } else if (countedMeals === 0) {
+    noteEl.textContent = `${foodEntries.length} meal(s) logged, but none had ingredients the database could match (label-only entries) — so no FODMAP data to show.`;
+    noteEl.classList.remove('hidden');
+  } else if (nonZero.length === 0) {
+    noteEl.textContent = `${countedMeals} of ${foodEntries.length} meal(s) matched, all FODMAP-free so far.`;
+    noteEl.classList.remove('hidden');
+  } else if (countedMeals < foodEntries.length) {
+    noteEl.textContent = `From ${countedMeals} of ${foodEntries.length} meal(s) logged — the rest were label-only.`;
+    noteEl.classList.remove('hidden');
+  } else {
+    noteEl.classList.add('hidden');
+  }
+
+  // --- stat tiles ---
+  const symptoms24h = recent.filter((e) => e.type === 'symptom');
+  const lastSleep = sleepStress.find((e) => e.type === 'sleep');
+  const lastStress = sleepStress.find((e) => e.type === 'stress');
+  const lastTest = (tests || [])[0];
+
+  const tiles = [
+    { icon: '🍽️', value: String(foodEntries.length), label: 'meals (24h)' },
+    symptoms24h.length
+      ? { icon: '😣', value: String(symptoms24h.length), label: 'symptoms (24h)' }
+      : { icon: '😣', value: 'None', label: 'symptoms (24h)', empty: true },
+    lastTest
+      ? { icon: '💨', value: `H2 ${Number(lastTest.h2_ppm ?? 0).toFixed(0)} · CH4 ${Number(lastTest.ch4_ppm ?? 0).toFixed(0)}`, label: `last breath test${lastTest.is_practice ? ' (practice)' : ''} · ${timeAgo(lastTest.occurredAt)}` }
+      : { icon: '💨', value: 'None yet', label: 'breath test', empty: true },
+    lastSleep
+      ? { icon: '😴', value: lastSleep.detail, label: `sleep score · ${timeAgo(lastSleep.occurredAt)}` }
+      : { icon: '😴', value: 'None yet', label: 'sleep score', empty: true },
+    lastStress
+      ? { icon: '😰', value: lastStress.detail, label: `stress score · ${timeAgo(lastStress.occurredAt)}` }
+      : { icon: '😰', value: 'None yet', label: 'stress score', empty: true },
+  ];
+  $('#dashboard-stats').innerHTML = tiles.map((t) => `
+    <div class="stat-tile ${t.empty ? 'stat-empty' : ''}">
+      <div class="stat-icon">${t.icon}</div>
+      <div class="stat-value">${escapeHtml(String(t.value))}</div>
+      <div class="stat-label">${escapeHtml(t.label)}</div>
+    </div>
+  `).join('');
+
+  // --- recent activity list (last 24h, oldest first) ---
+  const ordered = [...recent].sort((a, b) => a.occurredAt - b.occurredAt);
+  $('#dashboard-recent-empty').classList.toggle('hidden', ordered.length > 0);
+  $('#dashboard-recent').innerHTML = ordered.map(renderEntry).join('');
+}
+
+$('#dashboard-recent').addEventListener('click', async (e) => {
+  const btn = e.target.closest('.history-delete');
+  if (!btn || btn.disabled) return;
+  if (!confirm('Delete this entry from FoodMarble?')) return;
+  try {
+    await api(`api/history/${btn.dataset.id}`, { method: 'DELETE' });
+    toast('Deleted');
+    loadDashboard();
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+function timeAgo(ts) {
+  const mins = Math.round((Date.now() - ts) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.round(hours / 24)}d ago`;
+}
+
 function renderEntry(e) {
   const time = new Date(e.occurredAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   const deletable = Boolean(e.deletable);
@@ -551,3 +657,4 @@ function escapeAttr(s) { return escapeHtml(s); }
 checkStatus();
 loadSymptoms();
 renderMealRows();
+loadDashboard();
