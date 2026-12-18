@@ -514,7 +514,9 @@ async function loadDay(dateStr) {
   $('#day-heading').textContent = dateStr === todayStr ? 'Today'
     : dateStr === yestStr ? 'Yesterday'
     : d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
-  list.innerHTML = entries.map(renderEntry).join('');
+  // /api/day returns oldest-first (that order matters to API consumers like the nutrition
+  // agent) -- this view shows newest-first, so just reverse the display, not the API.
+  list.innerHTML = [...entries].reverse().map(renderEntry).join('');
 }
 
 // ---------- dashboard (home tab) ----------

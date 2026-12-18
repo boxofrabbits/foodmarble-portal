@@ -1,5 +1,5 @@
 name: FoodMarble Portal
-version: "0.14.1"
+version: "0.14.2"
 slug: foodmarble
 description: A friendly standalone interface for your FoodMarble account — log food, symptoms, sleep and stress, with real history.
 arch:
