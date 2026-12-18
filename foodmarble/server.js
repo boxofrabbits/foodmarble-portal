@@ -470,7 +470,7 @@ app.get('/api/day', async (req, res) => {
     const out = entries
       .filter((e) => e.occurredAt >= dayStart && e.occurredAt < dayEnd)
       .sort((e1, e2) => e1.occurredAt - e2.occurredAt);
-    res.json({ date: `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`, entries: out });
+    res.json({ date: `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`, dayStart, entries: out });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }

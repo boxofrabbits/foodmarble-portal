@@ -514,9 +514,21 @@ async function loadDay(dateStr) {
   $('#day-heading').textContent = dateStr === todayStr ? 'Today'
     : dateStr === yestStr ? 'Yesterday'
     : d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+
+  // A meal eaten shortly before midnight can still tint this morning's early entries --
+  // pull in just the trailing meals from before this day started (not shown, only used to
+  // compute _effect below) so the gradient doesn't wrongly reset at the day boundary.
+  let trailingMeals = [];
+  if (data.dayStart != null) {
+    try {
+      trailingMeals = await api(`api/history?type=food&from=${data.dayStart - MEAL_EFFECT_HOURS * 3600000}&to=${data.dayStart}`);
+    } catch { /* best-effort -- the gradient just won't cross midnight if this fails */ }
+  }
+  applyMealEffect([...trailingMeals, ...entries]);
+
   // /api/day returns oldest-first (that order matters to API consumers like the nutrition
   // agent) -- this view shows newest-first, so just reverse the display, not the API.
-  list.innerHTML = [...entries].reverse().map(renderEntry).join('');
+  list.innerHTML = [...entries].reverse().map((e) => renderEntry(e, { effect: e._effect })).join('');
 }
 
 // ---------- dashboard (home tab) ----------
@@ -595,7 +607,7 @@ async function loadDashboard() {
   // --- recent activity list (last 24h, newest first; read-only -- delete from History) ---
   const ordered = [...recent].sort((a, b) => b.occurredAt - a.occurredAt);
   $('#dashboard-recent-empty').classList.toggle('hidden', ordered.length > 0);
-  $('#dashboard-recent').innerHTML = ordered.map((e) => renderEntry(e, false)).join('');
+  $('#dashboard-recent').innerHTML = ordered.map((e) => renderEntry(e, { showDelete: false })).join('');
 }
 
 function timeAgo(ts) {
@@ -607,11 +619,17 @@ function timeAgo(ts) {
   return `${Math.round(hours / 24)}d ago`;
 }
 
-function renderEntry(e, showDelete = true) {
+// effect: 0-1+ (can exceed 1 when several recent meals stack; clamped before use here) --
+// how strongly this entry falls within a recent meal's digestive-effect window. Rendered as
+// a green tint so symptoms near a meal visually "glow" the same colour as that meal, fading
+// out the further past it they are -- a rough eyeballing aid, not a causal claim.
+function renderEntry(e, { showDelete = true, effect = 0 } = {}) {
   const time = new Date(e.occurredAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   const deletable = Boolean(e.deletable);
+  const alpha = Math.min(1, effect) * 0.3;
+  const style = alpha > 0.01 ? ` style="background: rgba(31, 157, 107, ${alpha.toFixed(2)});"` : '';
   return `
-    <div class="history-entry">
+    <div class="history-entry"${style}>
       <div class="history-body">
         <div class="history-label">${escapeHtml(e.label)}</div>
         ${e.detail ? `<div class="history-detail">${escapeHtml(e.detail)}</div>` : ''}
@@ -620,6 +638,24 @@ function renderEntry(e, showDelete = true) {
       ${showDelete ? `<button class="history-delete" data-id="${e.id}" ${deletable ? '' : 'disabled title="Deleting this type isn\'t supported yet"'}>Delete</button>` : ''}
     </div>
   `;
+}
+
+// How many hours a meal's green tint fades over, and whether several meals within that
+// window stack (add up) or the strongest just wins. Assigns each entry (not just symptoms --
+// a meal itself always gets intensity >= 1, as its own anchor) an `_effect` value based on
+// every meal at or before it within MEAL_EFFECT_HOURS.
+const MEAL_EFFECT_HOURS = 6;
+function applyMealEffect(entries) {
+  const meals = entries.filter((e) => e.type === 'food');
+  for (const e of entries) {
+    let intensity = 0;
+    for (const m of meals) {
+      const elapsedH = (e.occurredAt - m.occurredAt) / 3600000;
+      if (elapsedH >= 0 && elapsedH <= MEAL_EFFECT_HOURS) intensity += 1 - elapsedH / MEAL_EFFECT_HOURS;
+    }
+    e._effect = intensity;
+  }
+  return entries;
 }
 
 $('#history-list').addEventListener('click', async (e) => {
